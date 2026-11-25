@@ -240,5 +240,53 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
         catch (Exception ex) { return ex.Message; }
     }
 
+    // ------------------------------------------------------------------ Windscribe's split tunnelling, through its own Export and Import
+
+    /// <summary>The copy of Windscribe's preferences HashBoard last prepared (to import in Windscribe), and what it changed.</summary>
+    public string? PreparedFile { get; private set; }
+    public string PreparedSummary { get; private set; } = "";
+
+    /// <summary>
+    /// The programs Windscribe should send through the VPN: Archivist's own Python and aria2 (by its scoop link and
+    /// its real folder, as Windows may report either). Empty, and why, when that isn't known yet.
+    /// </summary>
+    public (List<string> Programs, string? Why) SplitPrograms()
+    {
+        var (exe, own, _) = Python();
+        if (exe == null) return (new(), "HashBoard doesn't run Archivist with a Python it can see.");
+        if (!own) return (new(), "Give Archivist its own Python first (the step above), so only Archivist goes through the VPN.");
+        var list = new List<string> { exe };
+        foreach (var p in new[] { Vpn?.ProgramAria2 ?? "", Vpn?.ProgramAria2Real ?? "" })
+            if (p.Length > 0 && !list.Contains(p, StringComparer.OrdinalIgnoreCase)) list.Add(p);
+        return list.Count > 1 ? (list, null) : (new(), "Archivist hasn't said where aria2 (its downloader) is yet. Press Check again in a moment.");
+    }
+
+    /// <summary>
+    /// The owner picks the preferences he exported from Windscribe; HashBoard writes a copy beside it with split
+    /// tunnelling on (Inclusive) and only Archivist's programs switched on, and copies its path for Windscribe's Import.
+    /// The export itself is never changed: importing it again is the way back. Null, or why not.
+    /// </summary>
+    public Task<string?> PrepareWindscribeAsync(SetupContext ctx, string? pick = null)
+    {
+        var (programs, why) = SplitPrograms();
+        if (why != null) return Task.FromResult<string?>(why);
+        var path = pick ?? ctx.PickFile("The preferences you exported from Windscribe", "Windscribe preferences (*.json)|*.json");
+        if (path == null) return Task.FromResult<string?>(null);
+        string text;
+        try { text = File.ReadAllText(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Task.FromResult<string?>("Couldn't read it: " + ex.Message); }
+        var (json, change, error) = WindscribeSettings.Prepare(text, programs);
+        if (error != null) return Task.FromResult<string?>(error);
+        // Picking a copy HashBoard made earlier updates that copy; an export is never written over.
+        var outPath = Path.GetFileName(path).EndsWith(WindscribeSettings.Suffix, StringComparison.OrdinalIgnoreCase) ? path : WindscribeSettings.OutputPath(path);
+        try { File.WriteAllText(outPath, json); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Task.FromResult<string?>("Couldn't write the copy: " + ex.Message); }
+        PreparedFile = outPath;
+        PreparedSummary = change!.Summary();
+        if (!Board.Host.ScreenCheck) KitUi.Copy(outPath);
+        Board.Host.Log("archivist: wrote a copy of Windscribe's preferences with split tunnelling for Archivist, for the owner to import");
+        return Task.FromResult<string?>(null);
+    }
+
     public void ScreenCheck(ModuleCheck check) => ArchivistScreenCheck.Run(check, this);
 }

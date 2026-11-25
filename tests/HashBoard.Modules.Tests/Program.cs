@@ -67,5 +67,64 @@ Check("archivist: an answer that isn't JSON, or isn't the expected shape, gives 
     ArchivistApi.ParseStatus("<html>") == null && ArchivistApi.ParseVpn("[]") is { Provider: "", Installed: false } && ArchivistApi.ParseSources("{}").Count == 0);
 Check("archivist: its search sources are listed", ArchivistApi.ParseSources("""{"sources":[{"id":"archive","name":"Internet Archive","kind":"archive","enabled":true,"vpn":false,"builtin":true}]}""").Single() is { Builtin: true, Vpn: false });
 
+// ------------------------------------------------------------------ archivist: Windscribe's exported preferences, edited for split tunnelling
+// Shaped like Windscribe 2.16's Export (Preferences > Advanced Options > App Preferences), from its open-source app.
+const string export = """
+    {
+        "engineSettings": { "firewallSettings": { "mode": 0, "when": 1 }, "isAllowLanTraffic": true, "language": "en" },
+        "guiSettings": {
+            "isLaunchOnStartup": true,
+            "isMinimizeAndCloseToTray": false,
+            "shareProxyGateway": { "isEnabled": false, "proxySharingMode": 0 },
+            "splitTunneling": {
+                "settings": { "active": false, "mode": 0 },
+                "apps": [
+                    { "active": true, "name": "chrome.exe", "type": 1, "fullName": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "icon": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" },
+                    { "active": false, "name": "old.exe", "type": 0, "fullName": "C:\\Old\\old.exe", "icon": "" }
+                ],
+                "networkRoutes": [ { "type": 0, "name": "192.168.1.0/24" } ]
+            },
+            "trayIconColour": 0
+        },
+        "persistentState": { "networkWhitelist": [], "lastLocation": "NL" }
+    }
+    """;
+string[] programs = { @"C:\Py\archivist-python.exe", @"C:\Users\x\scoop\apps\aria2\current\aria2c.exe", @"C:\Users\x\scoop\apps\aria2\1.37.0-1\aria2c.exe" };
+var (wsJson, wsChange, wsError) = WindscribeSettings.Prepare(export, programs, _ => true);
+var wsOut = wsJson != null ? System.Text.Json.Nodes.JsonNode.Parse(wsJson)!.AsObject() : null;
+var wsIn = System.Text.Json.Nodes.JsonNode.Parse(export)!.AsObject();
+var wsSt = wsOut?["guiSettings"]?["splitTunneling"];
+var wsApps = wsSt?["apps"]?.AsArray().Select(a => a!.AsObject()).ToList() ?? new();
+Check("archivist/windscribe: split tunnelling is switched on, Inclusive, with Archivist's three programs on (name, user-added, icon = the program)",
+    wsError == null && wsSt?["settings"]?["active"]?.GetValue<bool>() == true && wsSt?["settings"]?["mode"]?.GetValue<int>() == 1
+    && programs.All(p => wsApps.Any(a => a["fullName"]!.GetValue<string>() == p && a["active"]!.GetValue<bool>() && a["type"]!.GetValue<int>() == 0 && a["icon"]!.GetValue<string>() == p && a["name"]!.GetValue<string>() == System.IO.Path.GetFileName(p))));
+Check("archivist/windscribe: another program that was on is kept but switched off (Inclusive would send it through the VPN); one already off stays off",
+    wsApps.Single(a => a["name"]!.GetValue<string>() == "chrome.exe")["active"]!.GetValue<bool>() == false && wsApps.Any(a => a["name"]!.GetValue<string>() == "old.exe")
+    && wsChange!.SwitchedOff.SequenceEqual(new[] { "chrome.exe" }));
+Check("archivist/windscribe: Exclude-mode addresses are taken out when it turns Inclusive (they'd flip to going through the VPN), and said so",
+    wsSt?["networkRoutes"]?.AsArray().Count == 0 && wsChange!.RoutesRemoved.SequenceEqual(new[] { "192.168.1.0/24" }) && wsChange.Summary().Contains("192.168.1.0/24"));
+Check("archivist/windscribe: everything else in the file is exactly as exported (Import replaces all of Windscribe's settings)",
+    wsOut != null && System.Text.Json.Nodes.JsonNode.DeepEquals(wsOut["engineSettings"], wsIn["engineSettings"]) && System.Text.Json.Nodes.JsonNode.DeepEquals(wsOut["persistentState"], wsIn["persistentState"])
+    && wsOut["guiSettings"]!["isLaunchOnStartup"]!.GetValue<bool>() && System.Text.Json.Nodes.JsonNode.DeepEquals(wsOut["guiSettings"]!["shareProxyGateway"], wsIn["guiSettings"]!["shareProxyGateway"])
+    && wsOut["guiSettings"]!.AsObject().Select(kv => kv.Key).SequenceEqual(wsIn["guiSettings"]!.AsObject().Select(kv => kv.Key)));
+Check("archivist/windscribe: paths keep their backslashes in the file (not escaped into \\u sequences)", wsJson?.Contains(@"C:\\Py\\archivist-python.exe") == true);
+
+var (again, againChange, againError) = WindscribeSettings.Prepare(wsJson ?? "", programs, _ => true);
+var againApps = System.Text.Json.Nodes.JsonNode.Parse(again ?? "{}")?["guiSettings"]?["splitTunneling"]?["apps"]?.AsArray();
+Check("archivist/windscribe: done twice, nothing is listed twice and nothing more changes",
+    againError == null && againApps?.Count == 5 && againChange!.Added.Count == 0 && againChange.SwitchedOff.Count == 0 && againChange is { WasOn: true, WasInclusive: true } && againChange.Summary().StartsWith("Split tunnelling stays on"));
+
+var inclusive = export.Replace("\"active\": false, \"mode\": 0", "\"active\": true, \"mode\": 1").Replace(@"C:\\Old\\old.exe", @"C:/Py/archivist-python.exe");
+var (_, incChange, _) = WindscribeSettings.Prepare(inclusive, programs, _ => true);
+Check("archivist/windscribe: already Inclusive, its addresses stay; Archivist listed with forward slashes counts as listed",
+    incChange is { RoutesKept: 1, RoutesRemoved.Count: 0, Added.Count: 2 });
+Check("archivist/windscribe: not Windscribe's file, not JSON, or a program missing from this PC: refused with the reason",
+    WindscribeSettings.Prepare("""{"a":{"b":1}}""", programs, _ => true).Error?.Contains("Export") == true
+    && WindscribeSettings.Prepare("not json", programs, _ => true).Error?.Contains("JSON") == true
+    && WindscribeSettings.Prepare(export, programs, p => !p.Contains("1.37")).Error?.Contains("1.37.0-1") == true
+    && WindscribeSettings.Prepare(export, Array.Empty<string>(), _ => true).Error != null);
+Check("archivist/windscribe: the edited copy goes beside the export, which stays as it was",
+    WindscribeSettings.OutputPath(@"C:\Users\x\Downloads\ws.json") == @"C:\Users\x\Downloads\ws - Archivist split tunnelling.json");
+
 Console.WriteLine($"\n{passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;

@@ -18,6 +18,12 @@ static class ArchivistScreenCheck
         File.WriteAllText(python, "stands in for python.exe");
         Directory.CreateDirectory(Path.Combine(root, "torrent-mover", "app"));
         File.WriteAllText(Path.Combine(root, "torrent-mover", "app", "manager.py"), "# stand-in");
+        // aria2 by its scoop link and its real folder (Windscribe leaves out programs that aren't on the PC).
+        var aria2 = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "aria2", "current")).FullName, "aria2c.exe");
+        var aria2Real = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "aria2", "1.37.0-1")).FullName, "aria2c.exe");
+        File.WriteAllText(aria2, "stands in for aria2c.exe");
+        File.WriteAllText(aria2Real, "stands in for aria2c.exe");
+        static string J(string path) => path.Replace("\\", "\\\\");
 
         bool connected = false, proofOk = false, firewallOn = true, downloading = true;
         var posts = new List<string>();
@@ -34,7 +40,7 @@ static class ArchivistScreenCheck
              "proof":{"at":"2026-11-25T19:00:00","ok":{{{(proofOk ? "true" : "false")}}},"archivist_route":{"ip":"x","loc":"{{{(proofOk ? "NL" : "GB")}}}"},"download_route":{"ip":"x","loc":"{{{(proofOk ? "NL" : "GB")}}}"},"home":{"ip":"y","loc":"GB"},
                       "detail":"{{{(proofOk ? "Archivist and its downloads go through the VPN (NL); everything else stays home (GB)." : "The VPN isn't connected, so Archivist is on your home connection (GB).")}}}","current":true},
              "paused_by_vpn":[],"problem":"{{{(connected ? "" : "Windscribe isn't connected")}}}",
-             "programs":{"archivist":"{{{(pyDir + "\\archivist-python.exe").Replace("\\", "\\\\")}}}","aria2":"C:\\aria2\\current\\aria2c.exe","aria2_real":"C:\\aria2\\1.37.0-1\\aria2c.exe"}}
+             "programs":{"archivist":"{{{J(pyDir + "\\archivist-python.exe")}}}","aria2":"{{{J(aria2)}}}","aria2_real":"{{{J(aria2Real)}}}"}}
             """;
         const string sources = """{"sources":[{"id":"archive","name":"Internet Archive","kind":"archive","enabled":true,"vpn":false,"builtin":true}]}""";
         m.Client.Fake = (call, body) =>
@@ -76,9 +82,10 @@ static class ArchivistScreenCheck
         var refresh = guide.RefreshAsync(); c.Pump(refresh);
         var checks = guide.Checks();
         var split = checks.FirstOrDefault(x => x.Title.StartsWith("Split tunnelling"));
-        c.Check("archivist setup: it asks for Archivist's own Python, and walks through split tunnelling with the exact programs to add",
+        c.Check("archivist setup: it asks for Archivist's own Python first; split tunnelling waits for it (no export button, no programs that would take python-neighbour along)",
             checks.Any(x => x.Title.StartsWith("Archivist shares its Python with python-neighbour")) && split != null && split.State == CheckState.Warn
-            && split.Copies.Count >= 3 && split.Copies.Any(cp => cp.Value.EndsWith("aria2c.exe")) && split.Steps.Count >= 4);
+            && split.Steps.Count == 5 && split.Steps.Any(s => s.Contains("own Python first")) && !split.Actions.Any(a => a.Label.Contains("export"))
+            && !split.Copies.Any(cp => cp.Value.Equals(python, StringComparison.OrdinalIgnoreCase)));
         c.Check("archivist setup: Windscribe's firewall being on is pointed out (it can cut Tailscale), with a button for the owner",
             checks.Any(x => x.Title.Contains("firewall is on") && x.Actions.Count == 1));
         var w = c.OpenSetupPretend(guide); c.Pump(Task.Delay(300));
@@ -93,6 +100,40 @@ static class ArchivistScreenCheck
         c.Check("archivist setup: Give Archivist its own Python copies it beside python.exe and points the service at the copy" + (own.Result != null ? ": " + own.Result : ""),
             own.Result == null && File.Exists(Path.Combine(pyDir, ArchivistModule.OwnPythonName))
             && Board.Host.Services.Find("torrent-mover-web")?.Command.Contains(ArchivistModule.OwnPythonName) == true);
+
+        // Split tunnelling through Windscribe's own Export and Import: a made-up export in its 2.16 shape.
+        var mine = guide.RefreshAsync(); c.Pump(mine);
+        split = guide.Checks().First(x => x.Title.StartsWith("Split tunnelling"));
+        var ownPython = Path.Combine(pyDir, ArchivistModule.OwnPythonName);
+        c.Check("archivist setup: with its own Python, split tunnelling offers \"Use the exported file\" and lists the three programs for doing it by hand",
+            split.Actions.FirstOrDefault()?.Label == "Use the exported file" && split.Actions[0].Primary
+            && split.Copies.Select(cp => cp.Value).SequenceEqual(new[] { ownPython, aria2, aria2Real }) && split.Steps[0].Contains("Advanced Options > App Preferences > Export"));
+        var export = Path.Combine(root, "windscribe-prefs.json");
+        const string exported = """
+            {
+                "engineSettings": { "isAllowLanTraffic": true },
+                "guiSettings": { "isLaunchOnStartup": true, "splitTunneling": { "settings": { "active": false, "mode": 0 }, "apps": [], "networkRoutes": [] } },
+                "persistentState": { "lastLocation": "NL" }
+            }
+            """;
+        File.WriteAllText(export, exported);
+        var prep = m.PrepareWindscribeAsync(null!, export); c.Pump(prep);
+        var copy = WindscribeSettings.OutputPath(export);
+        var copyText = File.Exists(copy) ? File.ReadAllText(copy) : "";
+        c.Check("archivist setup: the export is read and a copy written beside it, split tunnelling Inclusive with the three programs; the export is left as it was" + (prep.Result != null ? ": " + prep.Result : ""),
+            prep.Result == null && copyText.Contains("\"mode\": 1") && copyText.Contains(J(ownPython)) && copyText.Contains(J(aria2Real)) && copyText.Contains("\"isLaunchOnStartup\": true")
+            && File.ReadAllText(export) == exported && m.PreparedFile == copy);
+        var ready = guide.RefreshAsync(); c.Pump(ready);
+        split = guide.Checks().First(x => x.Title.StartsWith("Split tunnelling"));
+        c.Check("archivist setup: then it says it's ready to import, shows the file to pick in Windscribe, and the traffic check is the next button",
+            split.Title.Contains("ready to import") && split.Copies[0] is { Label: "File to import" } && split.Copies[0].Value == copy && split.Detail.Contains("aria2c.exe")
+            && split.Actions.Single(a => a.Label == "Check where traffic goes").Primary && split.Steps[0].Contains("Import") && split.Copies.Count == 1);
+        var w2 = c.OpenSetupPretend(guide); c.Pump(Task.Delay(300));
+        if (w2.Content is FrameworkElement fe2) c.ShotOf(fe2, "44b-archivist-split-import");
+        w2.Close();
+        var again = m.PrepareWindscribeAsync(null!, copy); c.Pump(again);
+        c.Check("archivist setup: picking the copy again updates that copy (no second copy of a copy)",
+            again.Result == null && m.PreparedFile == copy && Directory.GetFiles(root, "*.json").Length == 2);
 
         page.ConnectBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         for (int i = 0; i < 20 && !connected; i++) c.Pump(Task.Delay(100));

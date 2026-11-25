@@ -1,12 +1,12 @@
 {
   "id": "archivist",
   "name": "Archivist",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "kit": "1.0",
   "publisher": "HashBoard",
   "description": "HashBoard's side of Archivist, the downloader: what it's downloading, the VPN guard (searches and downloads only through Windscribe, held when it's off), its search sources, and a setup that walks you through Windscribe's sign-in and split tunnelling. Needs Archivist itself, run as a HashBoard service.",
   "glyph": "",
   "entry": "HashBoard.Archivist.dll",
   "adds": [ "the Archivist page in the sidebar", "Archivist setup (its service, its own Python, Windscribe)", "hb archivist status, hb archivist vpn" ],
-  "changes": [ "Setup: after giving Archivist its own Python, or starting it, the setup waits until Archivist answers, so the split tunnelling step shows the right programs without pressing Check again" ]
+  "changes": [ "Setup: split tunnelling without typing paths. Export your preferences from Windscribe, pick the file here, and HashBoard writes a copy with split tunnelling on (Inclusive) and only Archivist's programs switched on; you import it back in Windscribe. Your export is left as it was (importing it again undoes it)." ]
 }

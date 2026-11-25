@@ -80,27 +80,44 @@ public sealed class ArchivistGuide : SetupGuide
         }
         else list.Add(SetupCheck.Info($"VPN: any adapter ({v.AdapterName ?? "none up now"})", "Archivist watches the adapter you named and holds downloads while it's down. Connecting is done in your VPN's own app."));
 
-        // Split tunnelling: proven by the traffic check, never read from Windscribe's settings.
+        // Split tunnelling: proven by the traffic check. Windscribe has no command for it, so HashBoard edits a copy of
+        // Windscribe's own exported preferences and the owner imports it (Export and Import are Windscribe's own).
         var proof = v.Proof;
-        var split = SetupCheck.Warn("Split tunnelling: only Archivist through the VPN",
-            "So Tailscale, Jellyfin and everything else keep your home connection. Windscribe can't be set from here: add these programs in its Split Tunneling list (Inclusive).");
+        SetupCheck split;
         if (proof is { Ok: true, Current: true }) split = SetupCheck.Ok("Proven: Archivist's searches and downloads go through the VPN, everything else stays home",
             $"Checked {proof.At:HH:mm}: Archivist {proof.Archivist?.Loc}, downloads {proof.Downloads?.Loc}, home {proof.Home?.Loc}.");
         else
         {
-            split.Walk("Open Windscribe and go to Preferences, then Connection.",
-                "Split Tunneling: switch it on and choose Inclusive (only the apps you add use the VPN).",
-                "Add each program below (Copy, then paste its path in Windscribe's app picker).",
-                "Connect Windscribe to a location outside the UK (closer is faster; Archivist's VPN settings remember where).",
-                "Press \"Check where traffic goes\" here.");
-            // Archivist's own Python copy, never the shared python.exe (that would send the other services through the VPN too).
-            var archivistExe = exe != null && !own ? Path.Combine(Path.GetDirectoryName(exe)!, ArchivistModule.OwnPythonName) : v.ProgramArchivist;
-            if (archivistExe.Length > 0) split.Copy(own || exe == null ? "Archivist" : "Archivist (once it has its own Python, above)", archivistExe);
-            foreach (var p in new[] { v.ProgramAria2, v.ProgramAria2Real }.Where(p => p.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
-                split.Copy("aria2 (downloads)", p);
+            var (programs, notYet) = _m.SplitPrograms();
+            var prepared = _m.PreparedFile is string pf && File.Exists(pf) ? pf : null;
+            const string where = "Preferences > Advanced Options > App Preferences";
+            if (prepared == null)
+            {
+                split = SetupCheck.Warn("Split tunnelling: only Archivist through the VPN",
+                    "So Tailscale, Jellyfin and everything else keep your home connection. Windscribe has no command for this, so HashBoard edits a copy of Windscribe's own settings and you import it.")
+                    .Walk($"In Windscribe: {where} > Export. Save it anywhere (Downloads is fine). Keep it: importing it again puts everything back.",
+                        notYet == null
+                            ? "Press \"Use the exported file\" here and pick it. HashBoard writes a copy beside it with split tunnelling on (Inclusive) and only Archivist's programs switched on; everything else stays as you had it."
+                            : "Then come back here: " + notYet,
+                        $"In Windscribe, while it's disconnected: {where} > Import, and pick the copy (its path is copied for you).",
+                        "Connect Windscribe to a location outside the UK (closer is faster; Archivist's VPN settings remember where).",
+                        "Press \"Check where traffic goes\" here.");
+                if (notYet == null) split.Do("Use the exported file", ctx => _m.PrepareWindscribeAsync(ctx), primary: true);
+                // The same programs, for adding by hand in Windscribe's Split Tunneling list instead (Inclusive).
+                foreach (var p in programs) split.Copy("Or by hand: " + (p.EndsWith(ArchivistModule.OwnPythonName, StringComparison.OrdinalIgnoreCase) ? "Archivist" : "aria2"), p);
+            }
+            else
+            {
+                split = SetupCheck.Warn("Split tunnelling: ready to import into Windscribe", _m.PreparedSummary)
+                    .Walk($"In Windscribe, while it's disconnected: {where} > Import, and pick the file below (its path is copied: paste it in the file box).",
+                        "Connect Windscribe to a location outside the UK (closer is faster; Archivist's VPN settings remember where).",
+                        "Press \"Check where traffic goes\" here.")
+                    .Copy("File to import", prepared);
+                if (notYet == null) split.Do("Use another export", ctx => _m.PrepareWindscribeAsync(ctx));
+            }
             if (proof != null && proof.Detail.Length > 0) split = WithDetail(split, "Last check: " + proof.Detail);
         }
-        split.Do("Check where traffic goes", _ => _m.PostAsync("/api/vpn/check", new { }, "the traffic check"), primary: proof is not { Ok: true });
+        split.Do("Check where traffic goes", _ => _m.PostAsync("/api/vpn/check", new { }, "the traffic check"), primary: proof is not { Ok: true } && _m.PreparedFile != null);
         list.Add(split);
 
         if (v.Firewall is string fw && fw.Equals("on", StringComparison.OrdinalIgnoreCase))
