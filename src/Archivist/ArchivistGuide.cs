@@ -1,0 +1,126 @@
+using System.IO;
+using HashBoard.Kit;
+
+namespace HashBoard.Archivist;
+
+/// <summary>
+/// Archivist setup: HashBoard runs it, it answers, it has its own Python, and the VPN (Windscribe) is installed, signed
+/// in, split-tunnelled for Archivist alone, and proven. Signing in and split tunnelling are the owner's, in Windscribe;
+/// this walks him through them with the exact program paths to add.
+/// </summary>
+public sealed class ArchivistGuide : SetupGuide
+{
+    readonly ArchivistModule _m;
+    public const string WindscribeDownload = "https://windscribe.com/download";
+
+    public ArchivistGuide(ArchivistModule m) => _m = m;
+
+    public override string Id => "archivist";
+    public override string Title => "Archivist setup";
+    public override string Intro => "Archivist downloads into your media library. Its searches and downloads go through your VPN (Windscribe) and only through it: "
+        + "if the VPN is off, Archivist holds them instead of using your home connection. HashBoard never sees your VPN password; signing in is yours, in Windscribe.";
+
+    public override async Task RefreshAsync()
+    {
+        await _m.RefreshAsync(all: true);
+        CheckedAt = DateTime.Now;
+    }
+
+    public override IReadOnlyList<SetupCheck> Checks()
+    {
+        var list = new List<SetupCheck>();
+        var svc = _m.Service;
+        var st = _m.Status;
+        var v = _m.Vpn;
+
+        if (svc == null)
+        {
+            list.Add(SetupCheck.Bad("HashBoard doesn't run Archivist", "Archivist is a separate program (Python). Install it, then add it on the Services page as a service running serve.py in its folder, on port 8788."));
+            return list;
+        }
+        list.Add(svc.Up
+            ? SetupCheck.Ok($"HashBoard runs Archivist (\"{svc.Name}\")", svc.WorkingDir)
+            : SetupCheck.Warn($"HashBoard's \"{svc.Name}\" service is stopped").Do("Start it", _ => Task.FromResult(Board.Host.Services.Start(svc.Name)), primary: true, settleMs: 4000));
+        list.Add(st != null
+            ? SetupCheck.Ok($"Archivist {st.Version} answers", $"{st.Total} downloads on its list, {st.Active} running now.")
+            : SetupCheck.Bad("Archivist doesn't answer on port 8788", svc.Up ? "It may still be starting: check again in a moment. Its log is on the Services page." : "Its service isn't running."));
+        list.Add(Board.Host.TailnetName.Length > 0
+            ? SetupCheck.Ok("Your phone reaches it over Tailscale", _m.PageUrl).Copy("", _m.PageUrl)
+            : SetupCheck.Info("Tailscale isn't on here", "Archivist's page is on this PC only until it is (Media setup covers Tailscale)."));
+
+        var (exe, own, shared) = _m.Python();
+        if (exe != null)
+            list.Add(own
+                ? SetupCheck.Ok("Archivist has its own Python", "So Windscribe can send Archivist alone through the VPN: " + exe)
+                : SetupCheck.Warn("Archivist shares its Python" + (shared.Count > 0 ? " with " + string.Join(", ", shared) : ""),
+                    "Windscribe's split tunnelling picks programs by their file, so Archivist needs a copy of Python of its own; otherwise the others would go through the VPN too. "
+                    + "HashBoard makes the copy (archivist-python.exe, beside python.exe) and restarts Archivist, only while nothing is downloading.")
+                    .Do("Give Archivist its own Python", _ => _m.GiveOwnPythonAsync(), primary: true));
+
+        if (v == null) return list;
+        if (v.Provider == "none")
+        {
+            list.Add(SetupCheck.Warn("Archivist is set to use no VPN", "Searches and downloads go over your home connection. Choose Windscribe in Archivist's settings (Search sources & VPN) to protect them."));
+            return list;
+        }
+        if (v.Provider == "windscribe")
+        {
+            if (!v.Installed)
+            {
+                list.Add(SetupCheck.Bad("Windscribe isn't installed", "The free plan gives 10 GB a month: plenty for searching; downloads through it need Pro (or switch \"downloads through the VPN\" off in Archivist).")
+                    .Open("Get Windscribe", WindscribeDownload).Walk("Download Windscribe for Windows and install it.", "Open it and sign in (or make an account).", "Press Check again here."));
+                return list;
+            }
+            if (!v.AppRunning)
+                list.Add(SetupCheck.Warn("The Windscribe app isn't open", "Archivist only asks Windscribe how it is while the app is open (asking would open it).")
+                    .Do("Open Windscribe", _ => Task.FromResult(ArchivistModule.OpenWindscribe()), primary: true, settleMs: 5000));
+            else if (v.LoggedIn == false)
+                list.Add(SetupCheck.Bad("Windscribe isn't signed in").Walk("In the Windscribe app, sign in with your account. HashBoard never sees your password.", "Press Check again here."));
+            else list.Add(SetupCheck.Ok("Windscribe is open" + (v.LoggedIn == true ? " and signed in" : ""), v.DataLimit.Length > 0 ? $"{v.DataUsed} of {v.DataLimit} used this month." : ""));
+        }
+        else list.Add(SetupCheck.Info($"VPN: any adapter ({v.AdapterName ?? "none up now"})", "Archivist watches the adapter you named and holds downloads while it's down. Connecting is done in your VPN's own app."));
+
+        // Split tunnelling: proven by the traffic check, never read from Windscribe's settings.
+        var proof = v.Proof;
+        var split = SetupCheck.Warn("Split tunnelling: only Archivist through the VPN",
+            "So Tailscale, Jellyfin and everything else keep your home connection. Windscribe can't be set from here: add these programs in its Split Tunneling list (Inclusive).");
+        if (proof is { Ok: true, Current: true }) split = SetupCheck.Ok("Proven: Archivist's searches and downloads go through the VPN, everything else stays home",
+            $"Checked {proof.At:HH:mm}: Archivist {proof.Archivist?.Loc}, downloads {proof.Downloads?.Loc}, home {proof.Home?.Loc}.");
+        else
+        {
+            split.Walk("Open Windscribe and go to Preferences, then Connection.",
+                "Split Tunneling: switch it on and choose Inclusive (only the apps you add use the VPN).",
+                "Add each program below (Copy, then paste its path in Windscribe's app picker).",
+                "Connect Windscribe to a location outside the UK (closer is faster; Archivist's VPN settings remember where).",
+                "Press \"Check where traffic goes\" here.");
+            // Archivist's own Python copy, never the shared python.exe (that would send the other services through the VPN too).
+            var archivistExe = exe != null && !own ? Path.Combine(Path.GetDirectoryName(exe)!, ArchivistModule.OwnPythonName) : v.ProgramArchivist;
+            if (archivistExe.Length > 0) split.Copy(own || exe == null ? "Archivist" : "Archivist (once it has its own Python, above)", archivistExe);
+            foreach (var p in new[] { v.ProgramAria2, v.ProgramAria2Real }.Where(p => p.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
+                split.Copy("aria2 (downloads)", p);
+            if (proof != null && proof.Detail.Length > 0) split = WithDetail(split, "Last check: " + proof.Detail);
+        }
+        split.Do("Check where traffic goes", _ => _m.PostAsync("/api/vpn/check", new { }, "the traffic check"), primary: proof is not { Ok: true });
+        list.Add(split);
+
+        if (v.Firewall is string fw && fw.Equals("on", StringComparison.OrdinalIgnoreCase))
+            list.Add(SetupCheck.Warn("Windscribe's firewall is on", "It blocks everything that isn't going through the VPN, which can cut Tailscale (your phone's way in). Archivist's own guard already holds downloads when the VPN is off.")
+                .Do("Turn Windscribe's firewall off", _ => _m.PostAsync("/api/vpn/firewall", new { on = false }, "the firewall"), confirm: "Turn Windscribe's firewall off?\n\nArchivist keeps holding its downloads whenever the VPN is off; Tailscale and everything else carry on as normal."));
+
+        if (v.ChosenLocation.Length == 0)
+            list.Add(SetupCheck.Warn("No VPN location chosen", "Pick one outside the UK in Archivist's VPN settings (Search sources & VPN on its page). Any non-UK location gets past the UK blocks; a nearby one downloads faster.")
+                .Open("Open Archivist", _m.PageUrl));
+        else list.Add(SetupCheck.Ok("VPN location: " + v.ChosenLocation));
+
+        if (st is { Held: > 0 } || v.PausedByVpn > 0)
+            list.Add(SetupCheck.Info($"{(st?.Held ?? 0) + v.PausedByVpn} download(s) waiting for the VPN", "They start as soon as it's connected, or you can let one go without it on Archivist's page."));
+        return list;
+    }
+
+    static SetupCheck WithDetail(SetupCheck c, string extra)
+    {
+        var n = new SetupCheck(c.State, c.Title, (c.Detail + " " + extra).Trim());
+        n.Actions.AddRange(c.Actions); n.Steps.AddRange(c.Steps); n.Copies.AddRange(c.Copies);
+        return n;
+    }
+}

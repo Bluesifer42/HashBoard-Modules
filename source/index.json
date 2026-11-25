@@ -1,0 +1,55 @@
+{
+  "format": 1,
+  "name": "HashBoard modules",
+  "publisher": "HashBoard",
+  "about": "",
+  "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2oGEfrBXXe\u002BrsoZFu2bFbWd/Zd05VzGRUpUAWpakQrfT/QQybA/EhSeM8iDqUBjX6ldCXizyiwoNoZX7SnX/1g==",
+  "updated": "2026-11-25T19:06:04.3955447+00:00",
+  "modules": [
+    {
+      "id": "archivist",
+      "name": "Archivist",
+      "version": "0.1.0",
+      "kit": "1.0",
+      "publisher": "HashBoard",
+      "description": "HashBoard\u0027s side of Archivist, the downloader: what it\u0027s downloading, the VPN guard (searches and downloads only through Windscribe, held when it\u0027s off), its search sources, and a setup that walks you through Windscribe\u0027s sign-in and split tunnelling. Needs Archivist itself, run as a HashBoard service.",
+      "glyph": "\uE896",
+      "private": false,
+      "adds": [
+        "the Archivist page in the sidebar",
+        "Archivist setup (its service, its own Python, Windscribe)",
+        "hb archivist status, hb archivist vpn"
+      ],
+      "changes": [
+        "First version"
+      ],
+      "file": "packages/archivist-0.1.0.zip",
+      "size": 55472,
+      "sha256": "40fe18652ffb223dd25a42cdc1e4f262ee018193a2e497df84e579fdd9d264d7",
+      "released": "2026-11-25T19:06:04.3955447+00:00"
+    },
+    {
+      "id": "discs",
+      "name": "Discs",
+      "version": "0.1.0",
+      "kit": "1.0",
+      "publisher": "HashBoard",
+      "description": "Rip your own DVDs and Blu-rays into Jellyfin with MakeMKV: it picks the main film, you confirm its name, and it goes into the films folder as \u0022Title (Year)\u0022. Optionally HandBrake makes it smaller. The tray opens and your phone pings when it\u0027s time for the next disc.",
+      "glyph": "\uE958",
+      "private": false,
+      "adds": [
+        "the Discs page in the sidebar",
+        "Disc setup (drive, MakeMKV, films folder)",
+        "hb discs status, hb discs drives",
+        "rips under Running now on the phone"
+      ],
+      "changes": [
+        "First version"
+      ],
+      "file": "packages/discs-0.1.0.zip",
+      "size": 57514,
+      "sha256": "0f54a4957c645060166bc008525f087ea2b20ffe6ce78f273772039be738f79a",
+      "released": "2026-11-25T19:06:02.8537492+00:00"
+    }
+  ]
+}

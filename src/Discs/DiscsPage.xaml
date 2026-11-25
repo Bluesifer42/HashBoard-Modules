@@ -1,0 +1,94 @@
+<UserControl x:Class="HashBoard.Discs.DiscsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+        <StackPanel Margin="32,26,32,32">
+            <DockPanel>
+                <Button x:Name="SetupBtn" DockPanel.Dock="Right" Style="{StaticResource BtnBase}" Content="Disc setup" VerticalAlignment="Center" Click="Setup_Click"/>
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H1}" Text="Discs"/>
+                    <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"
+                               Text="Your own DVDs and Blu-rays into Jellyfin. MakeMKV copies the main film off the disc untouched; you confirm its name, and it goes into the films folder named the way Jellyfin likes."/>
+                </StackPanel>
+            </DockPanel>
+
+            <!-- the drives -->
+            <Border Style="{StaticResource Card}" Margin="0,18,0,0">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H2}" Text="DISC DRIVE"/>
+                    <StackPanel x:Name="DrivesPanel" Margin="0,4,0,0"/>
+                </StackPanel>
+            </Border>
+
+            <!-- a disc that was read -->
+            <Border x:Name="DiscCard" Style="{StaticResource Card}" Margin="0,14,0,0" Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H2}" Text="THE DISC"/>
+                    <TextBlock x:Name="DiscTitle" FontWeight="SemiBold" FontSize="15" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="DiscDetail" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                    <TextBlock Text="WHICH TITLE" Style="{StaticResource Label}" Margin="0,14,0,4"/>
+                    <StackPanel x:Name="TitlesPanel"/>
+                    <Grid Margin="0,14,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="110"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="FILM NAME" Style="{StaticResource Label}" Margin="0,0,0,4"/>
+                            <TextBox x:Name="NameBox" TextChanged="Name_Changed"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="YEAR" Style="{StaticResource Label}" Margin="0,0,0,4"/>
+                            <TextBox x:Name="YearBox" TextChanged="Name_Changed"/>
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock x:Name="TargetText" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                        <Button x:Name="RipBtn" Style="{StaticResource BtnPrimary}" Content="Rip it" Click="Rip_Click"/>
+                        <Button Style="{StaticResource BtnGhost}" Content="Not this disc" Margin="8,0,0,0" Click="Forget_Click"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- the rip -->
+            <Border x:Name="RipCard" Style="{StaticResource Card}" Margin="0,14,0,0" Visibility="Collapsed">
+                <StackPanel>
+                    <DockPanel>
+                        <Button x:Name="StopBtn" DockPanel.Dock="Right" Style="{StaticResource BtnGhost}" Content="Stop" Click="Stop_Click"/>
+                        <TextBlock Style="{StaticResource H2}" Text="RIPPING"/>
+                    </DockPanel>
+                    <TextBlock x:Name="RipName" FontWeight="SemiBold" FontSize="15" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                    <ContentControl x:Name="RipBar" Margin="0,10,0,0" Focusable="False"/>
+                    <TextBlock x:Name="RipDetail" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                </StackPanel>
+            </Border>
+
+            <TextBlock x:Name="ErrorText" Style="{StaticResource Error}" TextWrapping="Wrap" Margin="0,12,0,0" Visibility="Collapsed"/>
+
+            <!-- what was ripped -->
+            <Border x:Name="RecentCard" Style="{StaticResource Card}" Margin="0,14,0,0">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H2}" Text="RIPPED LATELY"/>
+                    <StackPanel x:Name="RecentPanel" Margin="0,4,0,0"/>
+                </StackPanel>
+            </Border>
+
+            <!-- settings -->
+            <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H2}" Text="SETTINGS"/>
+                    <TextBlock Text="FILMS FOLDER (JELLYFIN'S MOVIES LIBRARY)" Style="{StaticResource Label}" Margin="0,12,0,4"/>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Style="{StaticResource BtnGhost}" Content="Pick..." Margin="8,0,0,0" Click="PickMovies_Click"/>
+                        <TextBox x:Name="MoviesBox" LostFocus="Settings_Changed"/>
+                    </DockPanel>
+                    <CheckBox x:Name="EjectBox" Style="{StaticResource Switch}" Margin="0,14,0,0" Content="Open the tray when a rip is done, ready for the next disc" Click="Settings_Changed"/>
+                    <CheckBox x:Name="AutoBox" Style="{StaticResource Switch}" Margin="0,10,0,0" Content="Rip new discs without asking, named from the disc (for feeding a collection through)" Click="Settings_Changed"/>
+                    <CheckBox x:Name="ShrinkBox" Style="{StaticResource Switch}" Margin="0,10,0,0" Content="Make each film smaller with HandBrake afterwards (slower; a disc copy is 20-40 GB)" Click="Settings_Changed"/>
+                    <TextBlock x:Name="ToolsText" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,12,0,0"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -1,0 +1,56 @@
+<UserControl x:Class="HashBoard.Archivist.ArchivistPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+        <StackPanel Margin="32,26,32,32">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="OpenBtn" Style="{StaticResource BtnBase}" Content="Open Archivist" Click="Open_Click"/>
+                    <Button x:Name="SetupBtn" Style="{StaticResource BtnBase}" Content="Archivist setup" Margin="8,0,0,0" Click="Setup_Click"/>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H1}" Text="Archivist"/>
+                    <TextBlock x:Name="StatusText" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                </StackPanel>
+            </DockPanel>
+
+            <!-- the VPN guard -->
+            <Border x:Name="VpnCard" Style="{StaticResource Card}" Margin="0,18,0,0" BorderThickness="1">
+                <StackPanel>
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="ConnectBtn" Style="{StaticResource BtnPrimary}" Content="Connect" Click="Connect_Click"/>
+                            <Button x:Name="DisconnectBtn" Style="{StaticResource BtnGhost}" Content="Disconnect" Margin="8,0,0,0" Click="Disconnect_Click"/>
+                            <Button x:Name="ProofBtn" Style="{StaticResource BtnBase}" Content="Check where traffic goes" Margin="8,0,0,0" Click="Proof_Click"/>
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource H2}" Text="VPN" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <Ellipse x:Name="VpnDot" Width="10" Height="10" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <TextBlock x:Name="VpnTitle" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <StackPanel x:Name="VpnLines" Margin="0,6,0,0"/>
+                    <TextBlock x:Name="VpnError" Style="{StaticResource Error}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
+                </StackPanel>
+            </Border>
+
+            <!-- downloads -->
+            <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H2}" Text="DOWNLOADING"/>
+                    <StackPanel x:Name="DownloadsPanel" Margin="0,4,0,0"/>
+                </StackPanel>
+            </Border>
+
+            <!-- search sources -->
+            <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H2}" Text="SEARCH SOURCES"/>
+                    <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,6,0,0"
+                               Text="Archivist ships with the Internet Archive only. Sources you add (Torznab or torrent RSS) and their keys are managed on Archivist's own page, under Search sources &amp; VPN."/>
+                    <StackPanel x:Name="SourcesPanel" Margin="0,4,0,0"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

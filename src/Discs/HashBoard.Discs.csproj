@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>HashBoard.Discs</AssemblyName>
+    <RootNamespace>HashBoard.Discs</RootNamespace>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Built against the module kit only. The kit belongs to HashBoard, so it is not copied next to the module. -->
+    <ProjectReference Include="$(HashBoardRoot)src\HashBoard.Kit\HashBoard.Kit.csproj" Private="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Who made it and which kit it needs: HashBoard and the module store read it. -->
+    <None Include="module.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

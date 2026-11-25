@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Where HashBoard's source is (a sibling folder by default): the modules build against its module kit only. -->
+    <HashBoardRoot Condition="'$(HashBoardRoot)' == ''">$(MSBuildThisFileDirectory)..\HashBoard\</HashBoardRoot>
+  </PropertyGroup>
+</Project>

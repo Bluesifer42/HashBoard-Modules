@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Discs/HashBoard.Discs.csproj" />
+    <Project Path="src/Archivist/HashBoard.Archivist.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HashBoard.Modules.Tests/HashBoard.Modules.Tests.csproj" />
+  </Folder>
+</Solution>

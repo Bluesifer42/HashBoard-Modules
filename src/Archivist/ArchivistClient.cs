@@ -1,0 +1,132 @@
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using HashBoard.Kit;
+
+namespace HashBoard.Archivist;
+
+// What Archivist (the downloader, its own Python program on this PC) says about itself, read from its JSON API on
+// 127.0.0.1. Read tolerantly: a field that is missing or a different type is treated as unknown, never an error.
+
+public sealed record Download(string Name, double Progress, long Speed, int? EtaSeconds, long Size, string State);
+
+public sealed record ArchivistStatus(string Version, int Active, int Queued, int Done, int Failed, int Held, int Total, IReadOnlyList<Download> Downloading);
+
+public sealed record Route(string Ip, string Loc);
+
+public sealed record VpnProof(DateTime? At, bool Ok, Route? Archivist, Route? Downloads, Route? Home, string Detail, bool Current);
+
+public sealed record VpnState(
+    string Provider, bool Installed, bool AppRunning, bool? LoggedIn, bool Connected, bool Connecting, string Location, string ChosenLocation,
+    string? AdapterName, string? Firewall, string DataUsed, string DataLimit, string DataLeft, bool DownloadsThroughVpn,
+    bool ProtectedSearch, bool ProtectedDownloads, bool Holding, VpnProof? Proof, int PausedByVpn, string Problem,
+    string ProgramArchivist, string ProgramAria2, string ProgramAria2Real);
+
+public sealed record SourceRow(string Id, string Name, string Kind, bool Enabled, bool Vpn, bool Builtin);
+
+public static class ArchivistApi
+{
+    static string S(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v)
+        ? v.ValueKind switch { JsonValueKind.String => v.GetString() ?? "", JsonValueKind.Number => v.GetRawText(), JsonValueKind.True => "true", JsonValueKind.False => "false", _ => "" } : "";
+    static bool B(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+    static bool? NB(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) ? v.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null } : null;
+    static long L(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) ? n
+        : e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var d) && d.ValueKind == JsonValueKind.Number ? (long)d.GetDouble() : 0;
+    static double D(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0;
+    static JsonElement O(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) ? v : default;
+
+    /// <summary>A size Archivist gives as bytes (a number) or already in words ("1.25 GB").</summary>
+    static string Amount(JsonElement e, string name)
+    {
+        var v = O(e, name);
+        return v.ValueKind switch { JsonValueKind.Number => KitUi.Size((long)v.GetDouble()), JsonValueKind.String => v.GetString() ?? "", _ => "" };
+    }
+
+    public static ArchivistStatus? ParseStatus(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var r = doc.RootElement;
+            var jobs = O(r, "jobs");
+            var list = O(r, "downloading").ValueKind == JsonValueKind.Array
+                ? O(r, "downloading").EnumerateArray().Select(d => new Download(S(d, "name"), Math.Clamp(D(d, "progress"), 0, 1), L(d, "speed"),
+                    O(d, "eta_seconds").ValueKind == JsonValueKind.Number ? (int)D(d, "eta_seconds") : null, L(d, "size"), S(d, "state"))).ToList()
+                : new List<Download>();
+            return new ArchivistStatus(S(r, "version"), (int)L(jobs, "active"), (int)L(jobs, "queued"), (int)L(jobs, "done"), (int)L(jobs, "failed"),
+                (int)L(jobs, "held_for_vpn"), (int)L(jobs, "total"), list);
+        }
+        catch (JsonException) { return null; }
+    }
+
+    static Route? ParseRoute(JsonElement e) => e.ValueKind == JsonValueKind.Object ? new Route(S(e, "ip"), S(e, "loc")) : null;
+
+    public static VpnState? ParseVpn(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var r = doc.RootElement;
+            var proof = O(r, "proof");
+            DateTime? at = DateTime.TryParse(S(proof, "at"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var t) ? t : null;
+            var paused = O(r, "paused_by_vpn");
+            var programs = O(r, "programs");
+            var prot = O(r, "protected");
+            return new VpnState(S(r, "provider"), B(r, "installed"), B(r, "app_running"), NB(r, "logged_in"), B(r, "connected"), B(r, "connecting"),
+                S(r, "location"), S(r, "chosen_location"), O(r, "adapter") is { ValueKind: JsonValueKind.Object } a ? S(a, "name") : null,
+                O(r, "firewall").ValueKind == JsonValueKind.Null || O(r, "firewall").ValueKind == JsonValueKind.Undefined ? null : S(r, "firewall"),
+                Amount(r, "data_used"), Amount(r, "data_limit"), Amount(r, "data_left"), B(r, "downloads_through_vpn"),
+                B(prot, "search"), B(prot, "downloads"), B(r, "holding_downloads"),
+                proof.ValueKind == JsonValueKind.Object ? new VpnProof(at, B(proof, "ok"), ParseRoute(O(proof, "archivist_route")), ParseRoute(O(proof, "download_route")), ParseRoute(O(proof, "home")), S(proof, "detail"), B(proof, "current")) : null,
+                paused.ValueKind == JsonValueKind.Array ? paused.GetArrayLength() : (int)L(r, "paused_by_vpn"), S(r, "problem"),
+                S(programs, "archivist"), S(programs, "aria2"), S(programs, "aria2_real"));
+        }
+        catch (JsonException) { return null; }
+    }
+
+    public static List<SourceRow> ParseSources(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var arr = O(doc.RootElement, "sources");
+            return arr.ValueKind == JsonValueKind.Array
+                ? arr.EnumerateArray().Select(s => new SourceRow(S(s, "id"), S(s, "name"), S(s, "kind"), B(s, "enabled"), B(s, "vpn"), B(s, "builtin"))).ToList()
+                : new();
+        }
+        catch (JsonException) { return new(); }
+    }
+}
+
+/// <summary>Talks to Archivist on this PC. Never throws: no answer is null.</summary>
+public sealed class ArchivistClient
+{
+    static readonly HttpClient Http = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(8) };
+
+    public string BaseUrl { get; set; } = "http://127.0.0.1:8788";
+    /// <summary>Screen check: answers here (method + path, body) instead of asking Archivist.</summary>
+    public Func<string, string, string?>? Fake { get; set; }
+
+    public async Task<string?> GetAsync(string path)
+    {
+        if (Fake != null) return Fake("GET " + path, "");
+        try
+        {
+            using var res = await Http.GetAsync(BaseUrl.TrimEnd('/') + path);
+            return res.IsSuccessStatusCode ? await res.Content.ReadAsStringAsync() : null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return null; }
+    }
+
+    public async Task<string?> PostAsync(string path, object body)
+    {
+        var json = JsonSerializer.Serialize(body);
+        if (Fake != null) return Fake("POST " + path, json);
+        try
+        {
+            using var res = await Http.PostAsync(BaseUrl.TrimEnd('/') + path, new StringContent(json, Encoding.UTF8, "application/json"));
+            return await res.Content.ReadAsStringAsync();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return null; }
+    }
+}
