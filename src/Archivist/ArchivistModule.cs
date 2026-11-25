@@ -58,10 +58,18 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
         _ = RefreshAsync(all: true);
     }
 
-    /// <summary>Asks Archivist how it is (its status every time; the VPN and sources every third time, or when asked).</summary>
+    /// <summary>
+    /// Asks Archivist how it is (its status every time; the VPN and sources every third time, or when asked). A full
+    /// ask that comes while the timer's is still out waits for it and then asks again, so a setup check never shows
+    /// what Archivist said before a change.
+    /// </summary>
     public async Task RefreshAsync(bool all = false)
     {
-        if (_asking) return;
+        if (_asking)
+        {
+            if (!all) return;
+            while (_asking) await Task.Delay(100);
+        }
         _asking = true;
         try
         {
@@ -180,9 +188,31 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
         if (Board.Host.Services.Save(new ServiceSpec { Name = svc.Name, Command = newCommand }) is string err) return err;
         Board.Host.Log("archivist: its service now runs its own copy of Python (for split tunnelling)");
         if (svc.Up && await Board.Host.Services.Restart(svc.Name) is string rerr) return "The copy is set, but the restart said: " + rerr;
-        await Task.Delay(Board.Host.ScreenCheck ? 50 : 3000);
-        await RefreshAsync(all: true);
-        return null;
+        return await WaitForAnswerAsync() ? null : "The copy is set and Archivist restarted, but it hasn't answered yet. Its log is on the Services page.";
+    }
+
+    /// <summary>Starts Archivist's service and waits until Archivist answers. Null, or why not.</summary>
+    public async Task<string?> StartAsync()
+    {
+        if (Service is not { } svc) return "HashBoard doesn't run Archivist.";
+        if (Board.Host.Services.Start(svc.Name) is string err) return err;
+        return await WaitForAnswerAsync() ? null : "Its service started, but Archivist hasn't answered yet. Its log is on the Services page.";
+    }
+
+    /// <summary>
+    /// After Archivist's service starts or restarts, asks every second until Archivist answers (it takes a few
+    /// seconds to start aria2), up to 45 seconds. True once it answers.
+    /// </summary>
+    public async Task<bool> WaitForAnswerAsync()
+    {
+        var until = DateTime.Now.AddSeconds(Board.Host.ScreenCheck ? 2 : 45);
+        while (true)
+        {
+            await RefreshAsync(all: true);
+            if (Status != null) return true;
+            if (DateTime.Now >= until) return false;
+            await Task.Delay(Board.Host.ScreenCheck ? 20 : 1000);
+        }
     }
 
     public async Task<string?> PostAsync(string path, object body, string what)

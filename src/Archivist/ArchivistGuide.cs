@@ -40,7 +40,7 @@ public sealed class ArchivistGuide : SetupGuide
         }
         list.Add(svc.Up
             ? SetupCheck.Ok($"HashBoard runs Archivist (\"{svc.Name}\")", svc.WorkingDir)
-            : SetupCheck.Warn($"HashBoard's \"{svc.Name}\" service is stopped").Do("Start it", _ => Task.FromResult(Board.Host.Services.Start(svc.Name)), primary: true, settleMs: 4000));
+            : SetupCheck.Warn($"HashBoard's \"{svc.Name}\" service is stopped").Do("Start it", _ => _m.StartAsync(), primary: true));
         list.Add(st != null
             ? SetupCheck.Ok($"Archivist {st.Version} answers", $"{st.Total} downloads on its list, {st.Active} running now.")
             : SetupCheck.Bad("Archivist doesn't answer on port 8788", svc.Up ? "It may still be starting: check again in a moment. Its log is on the Services page." : "Its service isn't running."));

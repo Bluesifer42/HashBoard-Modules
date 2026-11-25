@@ -4,12 +4,12 @@
   "publisher": "HashBoard",
   "about": "",
   "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2oGEfrBXXe\u002BrsoZFu2bFbWd/Zd05VzGRUpUAWpakQrfT/QQybA/EhSeM8iDqUBjX6ldCXizyiwoNoZX7SnX/1g==",
-  "updated": "2026-11-25T19:06:04.3955447+00:00",
+  "updated": "2026-11-25T20:47:59.4439325+00:00",
   "modules": [
     {
       "id": "archivist",
       "name": "Archivist",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "kit": "1.0",
       "publisher": "HashBoard",
       "description": "HashBoard\u0027s side of Archivist, the downloader: what it\u0027s downloading, the VPN guard (searches and downloads only through Windscribe, held when it\u0027s off), its search sources, and a setup that walks you through Windscribe\u0027s sign-in and split tunnelling. Needs Archivist itself, run as a HashBoard service.",
@@ -21,12 +21,12 @@
         "hb archivist status, hb archivist vpn"
       ],
       "changes": [
-        "First version"
+        "Setup: after giving Archivist its own Python, or starting it, the setup waits until Archivist answers, so the split tunnelling step shows the right programs without pressing Check again"
       ],
-      "file": "packages/archivist-0.1.0.zip",
-      "size": 55472,
-      "sha256": "40fe18652ffb223dd25a42cdc1e4f262ee018193a2e497df84e579fdd9d264d7",
-      "released": "2026-11-25T19:06:04.3955447+00:00"
+      "file": "packages/archivist-0.1.1.zip",
+      "size": 56710,
+      "sha256": "2dfbd8ec45b71a65221382521778908a6ccba172a71d08c4acc3bdc4b29ab1a1",
+      "released": "2026-11-25T20:47:59.4439325+00:00"
     },
     {
       "id": "discs",
