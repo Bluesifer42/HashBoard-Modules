@@ -1,0 +1,2 @@
+# The module source is signed byte for byte: git must never change its line endings.
+source/** -text -diff
