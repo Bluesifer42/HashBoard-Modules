@@ -59,9 +59,35 @@ static class ArchivistScreenCheck
             using var d = System.Text.Json.JsonDocument.Parse(json);
             return d.RootElement.TryGetProperty(name, out var v) ? v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() ?? "" : v.GetRawText() : "";
         }
+        // What has finished: two copies of one film (the better one lately, the older one folded away), one waiting for
+        // its proper name (stays in sight however old), and one from before Archivist noted finish times.
+        int keepDays = 3;
+        var gone = new HashSet<string>();
+        var finishedRows = new (string Gid, string Name, string Pill, double? DaysAgo, bool Renaming, string Key, long Size)[]
+        {
+            ("f1", "Night Show S01E05", "1080p WEB", 0.2, false, "night show|s1e5", 1_400_000_000),
+            ("f2", "The Long Road (2004)", "2160p BluRay", 1.5, false, "the long road|2004", 58_000_000_000),
+            ("f3", "Release.Name.2021.1080p", "", 9, true, "", 2_000_000_000),
+            ("f4", "The Long Road (2004)", "720p WEB", 12, false, "the long road|2004", 1_100_000_000),
+            ("f5", "Old Film (1950)", "1080p", null, false, "old film|1950", 3_000_000_000),
+        };
+        bool Recent((string Gid, string Name, string Pill, double? DaysAgo, bool Renaming, string Key, long Size) f) =>
+            f.Renaming || keepDays == 0 || f.DaysAgo is double d && d < keepDays;
+        string Finished()
+        {
+            var live = finishedRows.Where(f => !gone.Contains(f.Gid)).ToList();
+            return string.Join(",", live.OrderBy(f => Recent(f) ? 0 : 1).ThenBy(f => f.DaysAgo ?? 1e9).Select(f => $$"""
+                {"gid":"{{f.Gid}}","name":"{{f.Name}}","pill":"{{f.Pill}}","category":"movies","finished_at":{{(f.DaysAgo is double d ? DateTimeOffset.Now.AddDays(-d).ToUnixTimeSeconds().ToString() : "null")}},
+                 "recent":{{(Recent(f) ? "true" : "false")}},"renaming":{{(f.Renaming ? "true" : "false")}},"dupe":{{(f.Key.Length > 0 && live.Count(x => x.Key == f.Key) > 1 ? "true" : "false")}},"dkey":"{{f.Key}}"}
+                """));
+        }
+        string Copies(string key) => "[" + string.Join(",", finishedRows.Where(f => f.Key == key && !gone.Contains(f.Gid)).Select(f => $$"""
+            {"gid":"{{f.Gid}}","display":"{{f.Name}}","name":"x","pill":"{{f.Pill}}","state":"moved","size":{{f.Size}},"path":"{{J(Path.Combine(root, "Movies", f.Name + " " + f.Pill))}}"}
+            """)) + "]";
         string Status() => $$$"""
             {"app":"Archivist","version":"1.1.0","jobs":{"active":{{{(downloading ? 1 : 0)}}},"queued":0,"done":57,"failed":0,"held_for_vpn":{{{(connected ? 0 : 2)}}},"total":60},
              "downloading":[{"gid":"a1","name":"Night of the Living Dead (1968)","state":"active","progress":0.42,"speed":2400000,"eta_seconds":600,"size":1500000000}],
+             "finished":[{{{Finished()}}}],"finished_days":{{{keepDays}}},
              "vpn":{"provider":"windscribe","connected":{{{(connected ? "true" : "false")}}}}}
             """;
         string Vpn() => $$$"""
@@ -95,6 +121,12 @@ static class ArchivistScreenCheck
                     if (int.TryParse(Field(body, "linger"), out var lg)) linger = lg;
                     return """{"ok":true}""";
                 case "POST /api/sources/test": return """{"ok":true,"count":3,"ms":420}""";
+                case var dq when dq.StartsWith("GET /api/dupes?key="): return Copies(Uri.UnescapeDataString(dq["GET /api/dupes?key=".Length..]));
+                case "POST /api/delfile": gone.Add(Field(body, "gid")); return """{"ok":true,"freed":1100000000}""";
+                case "POST /api/downloads/settings":
+                    if (!int.TryParse(Field(body, "finished_days"), out var kd)) return """{"ok":false,"error":"the number of days must be a whole number"}""";
+                    keepDays = kd;
+                    return $$"""{"ok":true,"finished_days":{{kd}}}""";
                 case "POST /api/sources" when Field(body, "action") == "add":
                     sourceRows.Add($$"""{"id":"s{{sourceRows.Count}}","name":"{{Field(body, "name")}}","kind":"{{Field(body, "kind")}}","enabled":true,"vpn":{{Field(body, "vpn")}},"builtin":false,"url":"{{Field(body, "url")}}","has_key":true,"key_hint":"{{Field(body, "key")[^4..]}}"}""");
                     return """{"ok":true}""";
@@ -287,6 +319,66 @@ static class ArchivistScreenCheck
         page.CatName.Text = page.CatDest.Text = "";
         page.CategoriesError.Visibility = Visibility.Collapsed;
         ShotAt(page.CategoriesCard, "46c-archivist-categories");
+        page.Scroller.ScrollToTop();
+
+        // The download list: downloading, then what finished in the last 3 days (newest first), older ones folded into
+        // "Finished earlier": hidden, not forgotten, so a duplicate still shows every copy, each with its own Delete.
+        static RoutedEventArgs Click() => new(System.Windows.Controls.Primitives.ButtonBase.ClickEvent);
+        var listNow = m.RefreshAsync(all: true); c.Pump(listNow); page.Refresh(); c.Pump(Task.Delay(100));
+        // the name line is built from runs (name, then its quality in grey), which leaves TextBlock.Text empty
+        static string Head(UIElement row) => Descendants<System.Windows.Controls.TextBlock>(row).First() is var t && t.Inlines.Count > 0
+            ? string.Concat(t.Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text)) : "";
+        static string Meta(UIElement row) => string.Join(" | ", Descendants<System.Windows.Controls.TextBlock>(row).Skip(1).Select(t => t.Text));
+        static string Btn(System.Windows.Controls.Button b) => b.Content as string ?? "";
+        var recentRows = page.FinishedPanel.Children.Cast<UIElement>().ToList();
+        string? KeepPicked() => page.KeepChips.Children.OfType<System.Windows.Controls.RadioButton>().SingleOrDefault(x => x.IsChecked == true)?.Content as string;
+        c.Check("archivist list: downloading first, then what finished in the last 3 days, newest first (one waiting for its proper name stays in sight); older ones fold into one line: "
+                + string.Join(" | ", recentRows.Select(Head)),
+            page.DownloadsPanel.Children.Count == 1 && page.FinishedTitle.Text == "FINISHED IN THE LAST 3 DAYS" && recentRows.Count == 3
+            && Head(recentRows[0]).StartsWith("Night Show S01E05") && Head(recentRows[1]).StartsWith("The Long Road (2004)") && Head(recentRows[2]).StartsWith("Release.Name")
+            && Meta(recentRows[0]).Contains("in your library · finished today") && Meta(recentRows[2]).Contains("until its proper name arrives")
+            && page.EarlierBtn.Visibility == Visibility.Visible && Btn(page.EarlierBtn).EndsWith("Finished earlier (2)") && page.EarlierPanel.Visibility == Visibility.Collapsed
+            && KeepPicked() == "3 days" && page.KeepChips.Children.Count == 4);
+        page.EarlierBtn.RaiseEvent(Click());
+        var earlierRows = page.EarlierPanel.Children.Cast<UIElement>().ToList();
+        c.Check("archivist list: \"Finished earlier\" opens: the older copy of the film, then one from before finish times were noted (so no time): "
+                + string.Join(" | ", earlierRows.Select(Head)),
+            page.EarlierPanel.Visibility == Visibility.Visible && earlierRows.Count == 2 && Head(earlierRows[0]).Contains("720p WEB") && Meta(earlierRows[0]).Contains("finished ")
+            && Head(earlierRows[1]).StartsWith("Old Film") && !Meta(earlierRows[1]).Contains("finished") && Btn(page.EarlierBtn).StartsWith("▾"));
+        ShotAt(page.DownloadsCard, "46d-archivist-list");
+
+        Descendants<System.Windows.Controls.Button>(page.FinishedPanel.Children[1]).First(b => Btn(b) == "Duplicate: see the copies").RaiseEvent(Click());
+        for (int i = 0; i < 20 && !(page.OpenCopies.TryGetValue("the long road|2004", out var cp) && cp != null); i++) c.Pump(Task.Delay(50));
+        var copies = page.OpenCopies.TryGetValue("the long road|2004", out var opened) && opened != null ? opened : new List<DupeRow>();
+        c.Check("archivist list: a duplicate shows every copy, the folded-away one too, best first, each with its own Delete",
+            copies.Count == 2 && copies[0].Pill == "2160p BluRay" && copies[1].Gid == "f4" && copies[1].Path?.EndsWith("720p WEB") == true
+            && Descendants<System.Windows.Controls.Button>(page.FinishedPanel.Children[1]).Count(b => Btn(b) == "Delete this one") == 2
+            && Descendants<System.Windows.Controls.Button>(page.EarlierPanel.Children[0]).Count(b => Btn(b) == "Delete this one") == 2);
+        ShotAt(page.DownloadsCard, "46e-archivist-duplicate");
+        if (copies.Count == 2)
+        {
+            var del = page.DeleteCopyAsync(copies[1]); c.Pump(del);
+            page.Refresh();
+            c.Check("archivist list: deleting the lower-quality copy (after its question) gives Archivist its exact folder; one copy left, so it's no longer a duplicate",
+                del.Result && bodies.Last().Contains("\"gid\":\"f4\"") && bodies.Last().Contains("720p WEB") && page.OpenCopies.Count == 0
+                && page.EarlierPanel.Children.Count == 1 && Btn(page.EarlierBtn).EndsWith("(1)") && page.ListNote.Text.StartsWith("Deleted ")
+                && !Descendants<System.Windows.Controls.Button>(page.FinishedPanel).Any(b => Btn(b).StartsWith("Duplicate")));
+        }
+        page.KeepChips.Children.OfType<System.Windows.Controls.RadioButton>().First(x => x.Content as string == "1 day").IsChecked = true;
+        for (int i = 0; i < 20 && keepDays != 1; i++) c.Pump(Task.Delay(50));
+        c.Pump(Task.Delay(200)); page.Refresh();
+        c.Check("archivist list: how long finished downloads stay is picked here and saved at once; at 1 day, the film from yesterday folds away",
+            keepDays == 1 && bodies.Last().Contains("\"finished_days\":1") && page.FinishedTitle.Text == "FINISHED IN THE LAST DAY" && KeepPicked() == "1 day"
+            && page.FinishedPanel.Children.Count == 2 && Btn(page.EarlierBtn).EndsWith("(2)") && page.ListNote.Text.StartsWith("Saved. Finished downloads stay in the list for a day"));
+        page.KeepChips.Children.OfType<System.Windows.Controls.RadioButton>().First(x => x.Content as string == "Always").IsChecked = true;
+        for (int i = 0; i < 20 && keepDays != 0; i++) c.Pump(Task.Delay(50));
+        c.Pump(Task.Delay(200)); page.Refresh();
+        c.Check("archivist list: \"Always\" keeps every finished download in the list, and nothing is folded",
+            keepDays == 0 && page.FinishedTitle.Text == "FINISHED" && page.FinishedPanel.Children.Count == 4 && page.EarlierBtn.Visibility == Visibility.Collapsed);
+        page.KeepChips.Children.OfType<System.Windows.Controls.RadioButton>().First(x => x.Content as string == "3 days").IsChecked = true;
+        for (int i = 0; i < 20 && keepDays != 3; i++) c.Pump(Task.Delay(50));
+        page.EarlierBtn.RaiseEvent(Click());
+        page.ListNote.Visibility = Visibility.Collapsed;
         page.Scroller.ScrollToTop();
 
         // Downloads set to the home connection: split tunnelling is Archivist's own Python, plus Jackett when HashBoard

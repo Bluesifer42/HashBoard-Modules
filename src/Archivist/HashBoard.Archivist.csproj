@@ -4,7 +4,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>HashBoard.Archivist</AssemblyName>
     <RootNamespace>HashBoard.Archivist</RootNamespace>
-    <Version>0.3.1</Version>
+    <Version>0.4.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <!-- Built against the module kit only. The kit belongs to HashBoard, so it is not copied next to the module. -->

@@ -54,6 +54,29 @@ var status = ArchivistApi.ParseStatus("""
     """);
 Check("archivist: its status is read (counts, downloads with progress, speed and time left)",
     status is { Version: "1.1.0", Active: 1, Queued: 2, Done: 57, Held: 3, Total: 63 } && status.Downloading.Single() is { Name: "Nosferatu (1922)", Progress: 0.25, Speed: 1048576, EtaSeconds: 120 });
+Check("archivist: an Archivist from before the tidy list (no finished list) reads as nothing finished, kept 3 days",
+    status is { Finished.Count: 0, FinishedDays: 3 });
+var tidy = ArchivistApi.ParseStatus("""
+    {"version":"1.4.0","jobs":{"done":2},"downloading":[],"finished_days":7,"finished":[
+      {"gid":"f1","name":"The Long Road (2004)","pill":"2160p BluRay","category":"movies","finished_at":1764158400,"recent":true,"renaming":false,"dupe":true,"dkey":"the long road|2004"},
+      {"gid":"f2","name":"Old Film (1950)","pill":"","category":"movies","finished_at":null,"recent":false,"renaming":false,"dupe":false,"dkey":"old film|1950"},
+      {"name":"no gid: skipped"}]}
+    """);
+Check("archivist: what has finished is read (recent or folded, when, duplicates); a row without an id is skipped",
+    tidy is { FinishedDays: 7, Finished.Count: 2 } && tidy.Finished[0] is { Recent: true, Dupe: true, DupeKey: "the long road|2004", Pill: "2160p BluRay" }
+    && tidy.Finished[0].At == DateTimeOffset.FromUnixTimeSeconds(1764158400).LocalDateTime && tidy.Finished[1] is { Recent: false, At: null });
+var copies = ArchivistApi.ParseDupes("""
+    [{"gid":"f1","display":"The Long Road (2004)","name":"x","pill":"2160p BluRay","state":"moved","size":58000000000,"path":"F:\\Media\\Movies\\The Long Road (2004)"},
+     {"gid":"f9","display":"","name":"The.Long.Road.2004.720p","pill":"720p","state":"active","size":0,"path":null}]
+    """);
+Check("archivist: a duplicate's copies are read (its folder, or none while it's downloading)",
+    copies.Count == 2 && copies[0] is { Gid: "f1", Path: @"F:\Media\Movies\The Long Road (2004)", Size: 58000000000 } && copies[1] is { Name: "The.Long.Road.2004.720p", Path: null }
+    && ArchivistApi.ParseDupes("{}").Count == 0 && ArchivistApi.ParseDupes("nope").Count == 0);
+var whenNow = new DateTime(2026, 11, 26, 15, 0, 0);
+Check("archivist: when a download finished is said plainly",
+    ArchivistPage.When(new DateTime(2026, 11, 26, 9, 5, 0), whenNow) == "today 09:05" && ArchivistPage.When(new DateTime(2026, 11, 25, 23, 0, 0), whenNow) == "yesterday 23:00"
+    && ArchivistPage.When(new DateTime(2026, 11, 22, 18, 40, 0), whenNow) == "Sunday 18:40" && ArchivistPage.When(new DateTime(2026, 11, 12, 8, 0, 0), whenNow) == "12 Nov"
+    && ArchivistPage.When(new DateTime(2025, 3, 3, 8, 0, 0), whenNow) == "3 Mar 2025" && ArchivistPage.KeepText(0) == "Always" && ArchivistPage.KeepText(1) == "1 day");
 var vpn = ArchivistApi.ParseVpn("""
     {"provider":"windscribe","installed":true,"app_running":true,"logged_in":null,"connected":false,"location":"","chosen_location":"Netherlands",
      "adapter":null,"firewall":null,"data_used":1342177280,"data_limit":"10.00 GB","downloads_through_vpn":true,"protected":{"search":false,"downloads":false},

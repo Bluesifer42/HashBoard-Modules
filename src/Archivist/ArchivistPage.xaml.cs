@@ -13,8 +13,10 @@ namespace HashBoard.Archivist;
 public partial class ArchivistPage : UserControl, IModulePage
 {
     readonly ArchivistModule _m;
-    string _sig = "", _setSig = "", _srcSig = "", _catSig = "";
-    bool _busy;
+    string _sig = "", _setSig = "", _srcSig = "", _catSig = "", _listSig = "";
+    bool _busy, _showEarlier;
+    /// <summary>Duplicate groups opened on the page, by key: their copies, or null while Archivist is asked.</summary>
+    readonly Dictionary<string, List<DupeRow>?> _dupes = new();
     string _newKind = "torznab", _catMode = "flat";
     string? _editing;          // the category being changed; null while adding a new one
 
@@ -26,7 +28,7 @@ public partial class ArchivistPage : UserControl, IModulePage
         IsVisibleChanged += async (_, _) =>
         {
             if (!IsVisible) return;
-            _sig = _setSig = _srcSig = _catSig = "";
+            _sig = _setSig = _srcSig = _catSig = _listSig = "";
             await _m.RefreshAsync(all: true);
             await _m.LoadLocationsAsync();
         };
@@ -42,6 +44,7 @@ public partial class ArchivistPage : UserControl, IModulePage
         RefreshSettings();
         RefreshSources();
         RefreshCategories();
+        RefreshList();
 
         var st = _m.Status;
         var v = _m.Vpn;
@@ -93,7 +96,31 @@ public partial class ArchivistPage : UserControl, IModulePage
             ConnectBtn.Content = v.ChosenLocation.Length > 0 ? $"Connect ({v.ChosenLocation})" : "Connect";
         }
 
-        // downloads
+    }
+
+    // ------------------------------------------------------------------ the download list
+
+    /// <summary>"today 14:05", "yesterday 09:12", "Tuesday 18:40", "12 Nov", "3 Mar 2025".</summary>
+    public static string When(DateTime at, DateTime now)
+    {
+        int days = (now.Date - at.Date).Days;
+        return days <= 0 ? $"today {at:HH:mm}" : days == 1 ? $"yesterday {at:HH:mm}" : days < 7 ? $"{at:dddd HH:mm}"
+            : at.Year == now.Year ? $"{at:d MMM}" : $"{at:d MMM yyyy}";
+    }
+
+    public static string KeepText(int days) => days == 0 ? "Always" : days == 1 ? "1 day" : $"{days} days";
+
+    /// <summary>
+    /// What's downloading, then what finished in the last few days (newest first), then a folded "Finished earlier".
+    /// Folded ones are hidden, never forgotten: a duplicate still shows every copy, each with its own Delete.
+    /// </summary>
+    void RefreshList()
+    {
+        var st = _m.Status;
+        var sig = $"{st == null}|{st?.Held}|{st?.ListSig}|{_showEarlier}|" + string.Join(",", _dupes.Select(d => d.Key + ":" + string.Join("/", d.Value?.Select(c => c.Gid) ?? new[] { "..." })));
+        if (sig == _listSig) return;
+        _listSig = sig;
+
         DownloadsPanel.Children.Clear();
         if (st == null || st.Downloading.Count == 0) DownloadsPanel.Children.Add(KitUi.Muted(st == null ? "" : "Nothing downloading." + (st.Held > 0 ? $" {st.Held} waiting for the VPN." : ""), 8));
         foreach (var d in st?.Downloading ?? Array.Empty<Download>())
@@ -105,6 +132,139 @@ public partial class ArchivistPage : UserControl, IModulePage
                 + (d.EtaSeconds is int e ? " · " + KitUi.Left(TimeSpan.FromSeconds(e)) : "") + (d.State.Length > 0 && d.State != "active" ? $" · {d.State}" : ""), 3));
             DownloadsPanel.Children.Add(box);
         }
+
+        var finished = st?.Finished ?? Array.Empty<FinishedRow>();
+        var recent = finished.Where(f => f.Recent).ToList();
+        var earlier = finished.Where(f => !f.Recent).ToList();
+        int days = st?.FinishedDays ?? 3;
+        FinishedTitle.Visibility = st == null ? Visibility.Collapsed : Visibility.Visible;
+        FinishedTitle.Text = days > 0 ? $"FINISHED IN THE LAST {(days == 1 ? "DAY" : days + " DAYS")}" : "FINISHED";
+        FinishedPanel.Children.Clear();
+        if (st != null && recent.Count == 0) FinishedPanel.Children.Add(KitUi.Muted(earlier.Count > 0 ? "Nothing lately." : "Nothing yet.", 6));
+        foreach (var f in recent) FinishedPanel.Children.Add(FinishedRowUi(f));
+
+        EarlierBtn.Visibility = earlier.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        EarlierBtn.Content = $"{(_showEarlier ? "▾" : "▸")}  Finished earlier ({earlier.Count})";
+        EarlierPanel.Children.Clear();
+        EarlierPanel.Visibility = _showEarlier && earlier.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_showEarlier) foreach (var f in earlier) EarlierPanel.Children.Add(FinishedRowUi(f));
+
+        var choices = new[] { 1, 3, 7, 0 };
+        var items = choices.Select(n => (KeepText(n), (object?)n)).ToList();
+        if (st != null && !choices.Contains(days)) items.Insert(items.Count - 1, (KeepText(days), days));
+        KeepChips.IsEnabled = st != null;
+        KitUi.FillChips(KeepChips, items, st == null ? null : days, n => _ = SaveKeepAsync((int)n!));
+    }
+
+    UIElement FinishedRowUi(FinishedRow f)
+    {
+        var box = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+        var head = new DockPanel();
+        if (f.Dupe && f.DupeKey.Length > 0)
+        {
+            var b = KitUi.Ghost(_dupes.ContainsKey(f.DupeKey) ? "Hide the copies" : "Duplicate: see the copies", async (_, _) => await ToggleDupesAsync(f.DupeKey),
+                tip: "Every copy of this in Archivist's list, best quality first, each with its own Delete");
+            b.Foreground = KitUi.Res("Warn");
+            b.VerticalAlignment = VerticalAlignment.Top;
+            DockPanel.SetDock(b, Dock.Right);
+            head.Children.Add(b);
+        }
+        var name = new TextBlock { FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        name.Inlines.Add(new System.Windows.Documents.Run(f.Name));
+        if (f.Pill.Length > 0) name.Inlines.Add(new System.Windows.Documents.Run("   " + f.Pill) { Foreground = KitUi.Res("Muted"), FontWeight = FontWeights.Normal });
+        head.Children.Add(name);
+        box.Children.Add(head);
+        box.Children.Add(KitUi.Muted((f.Category.Length > 0 ? f.Category + " · " : "") + "in your library"
+            + (f.At is DateTime at ? " · finished " + When(at, DateTime.Now) : "")
+            + (f.Renaming ? " · under its release name until its proper name arrives" : ""), 2));
+        if (_dupes.TryGetValue(f.DupeKey, out var copies)) box.Children.Add(CopiesUi(copies));
+        return box;
+    }
+
+    UIElement CopiesUi(List<DupeRow>? copies)
+    {
+        var panel = new StackPanel { Margin = new Thickness(18, 4, 0, 2) };
+        if (copies == null) { panel.Children.Add(KitUi.Muted("Asking Archivist...", 4)); return panel; }
+        foreach (var d in copies)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+            var del = KitUi.Ghost(d.Path != null || d.State != "moved" ? "Delete this one" : "Take it off the list", async (b, _) => await ConfirmDeleteAsync(d, (Button)b));
+            del.Foreground = KitUi.Res("Danger");
+            del.VerticalAlignment = VerticalAlignment.Top;
+            DockPanel.SetDock(del, Dock.Right);
+            row.Children.Add(del);
+            var text = new StackPanel();
+            text.Children.Add(new TextBlock { Text = d.Name + (d.Pill.Length > 0 ? "   " + d.Pill : ""), TextWrapping = TextWrapping.Wrap });
+            text.Children.Add(KitUi.Muted((d.Size > 0 ? KitUi.Size(d.Size) : "size not known") + " · "
+                + (d.Path ?? (d.State == "moved" ? "its folder isn't found" : "still downloading")), 1));
+            row.Children.Add(text);
+            panel.Children.Add(row);
+        }
+        return panel;
+    }
+
+    async Task ToggleDupesAsync(string key)
+    {
+        if (_dupes.Remove(key)) { RefreshList(); return; }
+        _dupes[key] = null;
+        RefreshList();
+        await LoadDupesAsync(key);
+    }
+
+    async Task LoadDupesAsync(string key)
+    {
+        var json = await _m.Client.GetAsync("/api/dupes?key=" + Uri.EscapeDataString(key));
+        if (!_dupes.ContainsKey(key)) return;                       // closed while it was asked
+        var copies = json != null ? ArchivistApi.ParseDupes(json) : new();
+        if (copies.Count <= 1) _dupes.Remove(key);                  // one copy left: not a duplicate any more
+        else _dupes[key] = copies;
+        RefreshList();
+    }
+
+    async Task ConfirmDeleteAsync(DupeRow d, Button b)
+    {
+        var what = d.Name + (d.Pill.Length > 0 ? "   " + d.Pill : "");
+        var question = d.Path != null ? $"Delete this copy and free the space? It can't be undone.\n\n{what}\n{(d.Size > 0 ? KitUi.Size(d.Size) : "size not known")}\n{d.Path}"
+            : d.State == "moved" ? $"Take this copy off Archivist's list?\n\n{what}\n\nIts folder wasn't found, so nothing is deleted."
+            : $"Stop this download and delete what it has so far?\n\n{what}";
+        if (!KitUi.Confirm(question)) return;
+        b.IsEnabled = false;
+        if (!await DeleteCopyAsync(d)) b.IsEnabled = true;
+    }
+
+    /// <summary>The duplicate groups open on the page (for the screen check).</summary>
+    internal IReadOnlyDictionary<string, List<DupeRow>?> OpenCopies => _dupes;
+
+    /// <summary>
+    /// Deletes one copy, after the question (Archivist only deletes a folder sitting directly in a category's folder).
+    /// The screen check calls it without the question. True when it's done.
+    /// </summary>
+    internal async Task<bool> DeleteCopyAsync(DupeRow d)
+    {
+        ListError.Visibility = ListNote.Visibility = Visibility.Collapsed;
+        var err = await _m.PostAsync("/api/delfile", new { gid = d.Gid, path = d.Path ?? "" }, "deleting a copy");
+        if (err != null) { ListError.Text = err; ListError.Visibility = Visibility.Visible; return false; }
+        ListNote.Text = d.Path != null ? $"Deleted {d.Path}" : $"Taken off the list: {d.Name}";
+        ListNote.Visibility = Visibility.Visible;
+        foreach (var key in _dupes.Keys.ToList()) await LoadDupesAsync(key);
+        RefreshList();
+        return true;
+    }
+
+    async Task SaveKeepAsync(int days)
+    {
+        ListError.Visibility = ListNote.Visibility = Visibility.Collapsed;
+        var err = await _m.PostAsync("/api/downloads/settings", new { finished_days = days }, "saving how long finished downloads stay");
+        if (err != null) { ListError.Text = err; ListError.Visibility = Visibility.Visible; _listSig = ""; RefreshList(); return; }
+        ListNote.Text = "Saved. " + (days == 0 ? "Finished downloads stay in the list."
+            : $"Finished downloads stay in the list for {(days == 1 ? "a day" : days + " days")}, then fold into \"Finished earlier\".");
+        ListNote.Visibility = Visibility.Visible;
+    }
+
+    void Earlier_Click(object sender, RoutedEventArgs e)
+    {
+        _showEarlier = !_showEarlier;
+        RefreshList();
     }
 
     // ------------------------------------------------------------------ VPN settings

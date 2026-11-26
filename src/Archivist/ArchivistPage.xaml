@@ -34,11 +34,21 @@
                 </StackPanel>
             </Border>
 
-            <!-- downloads -->
-            <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+            <!-- downloads: what's downloading, then what finished lately, older ones folded away (hidden, never forgotten) -->
+            <Border x:Name="DownloadsCard" Style="{StaticResource Card}" Margin="0,14,0,0">
                 <StackPanel>
                     <TextBlock Style="{StaticResource H2}" Text="DOWNLOADING"/>
                     <StackPanel x:Name="DownloadsPanel" Margin="0,4,0,0"/>
+                    <TextBlock x:Name="FinishedTitle" Style="{StaticResource Label}" Margin="0,20,0,0" Text="FINISHED"/>
+                    <StackPanel x:Name="FinishedPanel"/>
+                    <Button x:Name="EarlierBtn" Style="{StaticResource BtnGhost}" HorizontalAlignment="Left" Margin="0,12,0,0" Click="Earlier_Click"/>
+                    <StackPanel x:Name="EarlierPanel" Visibility="Collapsed"/>
+                    <TextBlock Style="{StaticResource Label}" Margin="0,20,0,5" Text="FINISHED DOWNLOADS STAY IN THE LIST FOR"/>
+                    <WrapPanel x:Name="KeepChips"/>
+                    <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,2,0,0"
+                               Text="Here and on Archivist's phone page. After that they fold into &quot;Finished earlier&quot;: still there for spotting duplicates, and still in the Library."/>
+                    <TextBlock x:Name="ListNote" Style="{StaticResource MutedText}" Margin="0,8,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                    <TextBlock x:Name="ListError" Style="{StaticResource Error}" TextWrapping="Wrap" Visibility="Collapsed"/>
                 </StackPanel>
             </Border>
 

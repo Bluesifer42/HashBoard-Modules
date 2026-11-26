@@ -10,7 +10,23 @@ namespace HashBoard.Archivist;
 
 public sealed record Download(string Name, double Progress, long Speed, int? EtaSeconds, long Size, string State);
 
-public sealed record ArchivistStatus(string Version, int Active, int Queued, int Done, int Failed, int Held, int Total, IReadOnlyList<Download> Downloading);
+/// <summary>
+/// A download that is in the library. Recent: still in the list (finished within FinishedDays, or waiting for its proper
+/// name); otherwise folded into "Finished earlier", never forgotten. At: when it finished (null: before Archivist noted it).
+/// DupeKey groups copies of the same film or episode.
+/// </summary>
+public sealed record FinishedRow(string Gid, string Name, string Pill, string Category, DateTime? At, bool Recent, bool Renaming, bool Dupe, string DupeKey);
+
+/// <summary>One copy in a duplicate group, best quality first. Path: its library folder (null: not found, or not filed yet).</summary>
+public sealed record DupeRow(string Gid, string Name, string Pill, string State, long Size, string? Path);
+
+public sealed record ArchivistStatus(string Version, int Active, int Queued, int Done, int Failed, int Held, int Total, IReadOnlyList<Download> Downloading,
+    IReadOnlyList<FinishedRow> Finished, int FinishedDays)
+{
+    /// <summary>What the page shows of the lists, for noticing a change (a record's ToString doesn't look inside a list).</summary>
+    public string ListSig => FinishedDays + "#" + string.Join(";", Downloading.Select(d => $"{d.Name}|{d.Progress:0.000}|{d.Speed}|{d.EtaSeconds}|{d.State}"))
+        + "#" + string.Join(";", Finished.Select(f => $"{f.Gid}|{f.Name}|{f.Recent}|{f.Renaming}|{f.Dupe}"));
+}
 
 public sealed record Route(string Ip, string Loc);
 
@@ -68,10 +84,32 @@ public static class ArchivistApi
                 ? O(r, "downloading").EnumerateArray().Select(d => new Download(S(d, "name"), Math.Clamp(D(d, "progress"), 0, 1), L(d, "speed"),
                     O(d, "eta_seconds").ValueKind == JsonValueKind.Number ? (int)D(d, "eta_seconds") : null, L(d, "size"), S(d, "state"))).ToList()
                 : new List<Download>();
+            var fin = O(r, "finished");
+            var finished = fin.ValueKind == JsonValueKind.Array
+                ? fin.EnumerateArray().Where(f => S(f, "gid").Length > 0).Select(f => new FinishedRow(S(f, "gid"), S(f, "name"), S(f, "pill"), S(f, "category"),
+                    O(f, "finished_at").ValueKind == JsonValueKind.Number ? DateTimeOffset.FromUnixTimeSeconds(L(f, "finished_at")).LocalDateTime : null,
+                    B(f, "recent"), B(f, "renaming"), B(f, "dupe"), S(f, "dkey"))).ToList()
+                : new List<FinishedRow>();
             return new ArchivistStatus(S(r, "version"), (int)L(jobs, "active"), (int)L(jobs, "queued"), (int)L(jobs, "done"), (int)L(jobs, "failed"),
-                (int)L(jobs, "held_for_vpn"), (int)L(jobs, "total"), list);
+                (int)L(jobs, "held_for_vpn"), (int)L(jobs, "total"), list, finished,
+                O(r, "finished_days").ValueKind == JsonValueKind.Number ? (int)L(r, "finished_days") : 3);
         }
         catch (JsonException) { return null; }
+    }
+
+    /// <summary>Archivist's /api/dupes answer: every copy of one film or episode, best quality first.</summary>
+    public static List<DupeRow> ParseDupes(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var arr = doc.RootElement;
+            return arr.ValueKind == JsonValueKind.Array
+                ? arr.EnumerateArray().Where(d => S(d, "gid").Length > 0).Select(d => new DupeRow(S(d, "gid"), S(d, "display") is { Length: > 0 } n ? n : S(d, "name"),
+                    S(d, "pill"), S(d, "state"), L(d, "size"), S(d, "path") is { Length: > 0 } p ? p : null)).ToList()
+                : new();
+        }
+        catch (JsonException) { return new(); }
     }
 
     static Route? ParseRoute(JsonElement e) => e.ValueKind == JsonValueKind.Object ? new Route(S(e, "ip"), S(e, "loc")) : null;
