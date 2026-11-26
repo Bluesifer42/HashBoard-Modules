@@ -90,7 +90,8 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
                 Categories = cats != null ? ArchivistApi.ParseCategories(cats) : new();
             }
             int held = (Status?.Held ?? 0) + (Vpn?.PausedByVpn ?? 0);
-            if (held > 0 && _lastHeld == 0)
+            // Automatic switches the VPN on for them in a moment: that's no news (unless it can't, which Problem says).
+            if (held > 0 && _lastHeld == 0 && Vpn is not { Auto: true, Problem: "" })
                 Board.Host.Notify("archivist", $"Archivist is holding {held} download{(held == 1 ? "" : "s")} for the VPN",
                     (Vpn?.Problem is { Length: > 0 } p ? p + ". " : "") + "Connect the VPN on the Archivist page, or let one go without it.");
             _lastHeld = held;

@@ -71,7 +71,10 @@ public sealed class ArchivistGuide : SetupGuide
                     .Open("Get Windscribe", WindscribeDownload).Walk("Download Windscribe for Windows and install it.", "Open it and sign in (or make an account).", "Press Check again here."));
                 return list;
             }
-            if (!v.AppRunning)
+            if (!v.AppRunning && v.Auto)
+                list.Add(SetupCheck.Info("The Windscribe app is closed", "That's fine while the VPN is automatic: Archivist opens it when a search or download needs the VPN.")
+                    .Do("Open Windscribe", _ => Task.FromResult(ArchivistModule.OpenWindscribe()), settleMs: 5000));
+            else if (!v.AppRunning)
                 list.Add(SetupCheck.Warn("The Windscribe app isn't open", "Archivist only asks Windscribe how it is while the app is open (asking would open it).")
                     .Do("Open Windscribe", _ => Task.FromResult(ArchivistModule.OpenWindscribe()), primary: true, settleMs: 5000));
             else if (v.LoggedIn == false)
@@ -84,8 +87,10 @@ public sealed class ArchivistGuide : SetupGuide
         // Windscribe's own exported preferences and the owner imports it (Export and Import are Windscribe's own).
         var proof = v.Proof;
         SetupCheck split;
-        if (proof is { Ok: true, Current: true }) split = SetupCheck.Ok("Proven: Archivist's searches and downloads go through the VPN, everything else stays home",
-            $"Checked {proof.At:HH:mm}: Archivist {proof.Archivist?.Loc}, downloads {proof.Downloads?.Loc}, home {proof.Home?.Loc}.");
+        // While the VPN is off (normal when it's automatic), the last connection's proof stands; a new connection is
+        // proven again within seconds of coming up.
+        if (proof is { Ok: true } && (proof.Current || !v.Connected)) split = SetupCheck.Ok("Proven: Archivist's searches and downloads go through the VPN, everything else stays home",
+            $"Checked {proof.At:ddd HH:mm}: Archivist {proof.Archivist?.Loc}, downloads {proof.Downloads?.Loc}, home {proof.Home?.Loc}.");
         else
         {
             var (programs, notYet) = _m.SplitPrograms();

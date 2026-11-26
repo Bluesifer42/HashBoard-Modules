@@ -20,7 +20,8 @@ public sealed record VpnState(
     string Provider, bool Installed, bool AppRunning, bool? LoggedIn, bool Connected, bool Connecting, string Location, string ChosenLocation,
     string? AdapterName, string? Firewall, string DataUsed, string DataLimit, string DataLeft, bool DownloadsThroughVpn,
     bool ProtectedSearch, bool ProtectedDownloads, bool Holding, VpnProof? Proof, int PausedByVpn, string Problem,
-    string ProgramArchivist, string ProgramAria2, string ProgramAria2Real, string AdapterSetting = "", bool BindGuard = false);
+    string ProgramArchivist, string ProgramAria2, string ProgramAria2Real, string AdapterSetting = "", bool BindGuard = false,
+    bool Auto = false, bool AutoConnected = false, string AutoNote = "", int LingerMin = 10);
 
 /// <summary>A search source; the API key itself never leaves Archivist (only whether there is one, and its last 4).</summary>
 public sealed record SourceRow(string Id, string Name, string Kind, bool Enabled, bool Vpn, bool Builtin, string Url = "", bool HasKey = false, string KeyHint = "");
@@ -93,7 +94,8 @@ public static class ArchivistApi
                 B(prot, "search"), B(prot, "downloads"), B(r, "holding_downloads"),
                 proof.ValueKind == JsonValueKind.Object ? new VpnProof(at, B(proof, "ok"), ParseRoute(O(proof, "archivist_route")), ParseRoute(O(proof, "download_route")), ParseRoute(O(proof, "home")), S(proof, "detail"), B(proof, "current")) : null,
                 paused.ValueKind == JsonValueKind.Array ? paused.GetArrayLength() : (int)L(r, "paused_by_vpn"), S(r, "problem"),
-                S(programs, "archivist"), S(programs, "aria2"), S(programs, "aria2_real"), S(r, "adapter_name_setting"), B(r, "bind_guard"));
+                S(programs, "archivist"), S(programs, "aria2"), S(programs, "aria2_real"), S(r, "adapter_name_setting"), B(r, "bind_guard"),
+                B(r, "auto"), B(r, "auto_connected"), S(r, "auto_note"), O(r, "linger_min").ValueKind == JsonValueKind.Number ? (int)L(r, "linger_min") : 10);
         }
         catch (JsonException) { return null; }
     }

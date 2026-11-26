@@ -56,6 +56,12 @@
                         </DockPanel>
                         <WrapPanel x:Name="LocationChips"/>
                         <TextBlock x:Name="LocationNote" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                        <TextBlock Style="{StaticResource Label}" Margin="0,16,0,5" Text="WHEN THE VPN IS ON"/>
+                        <WrapPanel x:Name="AutoChips"/>
+                        <StackPanel x:Name="LingerSection">
+                            <TextBlock Style="{StaticResource Label}" Text="AFTER THE LAST SEARCH OR DOWNLOAD, IT STAYS ON FOR"/>
+                            <WrapPanel x:Name="LingerChips"/>
+                        </StackPanel>
                     </StackPanel>
                     <StackPanel x:Name="AdapterSection" Visibility="Collapsed">
                         <TextBlock Style="{StaticResource Label}" Text="ITS NETWORK ADAPTER (part of its name, e.g. WireGuard)"/>

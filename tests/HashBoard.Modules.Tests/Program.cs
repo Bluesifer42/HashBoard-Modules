@@ -71,6 +71,10 @@ Check("archivist: a source's address and whether it has a key are read (the key 
         is { Url: "https://x/api", HasKey: true, KeyHint: "4321", Builtin: false });
 Check("archivist: the VPN settings come with the state (adapter name, hard guard)",
     ArchivistApi.ParseVpn("""{"provider":"adapter","adapter_name_setting":"WireGuard","bind_guard":true}""") is { AdapterSetting: "WireGuard", BindGuard: true });
+Check("archivist: automatic mode is read (on, whose connection, what it's doing, minutes it stays on); an older Archivist means off, 10 min",
+    ArchivistApi.ParseVpn("""{"provider":"windscribe","auto":true,"auto_connected":true,"auto_note":"Automatic: on for your downloads","linger_min":30}""")
+        is { Auto: true, AutoConnected: true, AutoNote: "Automatic: on for your downloads", LingerMin: 30 }
+    && ArchivistApi.ParseVpn("""{"provider":"windscribe"}""") is { Auto: false, LingerMin: 10, AutoNote: "" });
 
 // Windscribe's locations, for the picker
 var locs = ArchivistApi.ParseLocations("""

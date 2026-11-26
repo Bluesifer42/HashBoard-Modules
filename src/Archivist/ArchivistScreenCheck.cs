@@ -38,6 +38,8 @@ static class ArchivistScreenCheck
 
         bool connected = false, proofOk = false, firewallOn = true, downloading = true;
         string chosenLoc = "Netherlands";         // typed in an older Archivist: not one of Windscribe's place names
+        bool auto = false;
+        int linger = 10;
         var posts = new List<string>();
         var bodies = new List<string>();
         var sourceRows = new List<string> { """{"id":"archive","name":"Internet Archive","kind":"archive","enabled":true,"vpn":false,"builtin":true,"url":"archive.org","has_key":false,"key_hint":""}""" };
@@ -64,12 +66,14 @@ static class ArchivistScreenCheck
             """;
         string Vpn() => $$$"""
             {"provider":"windscribe","installed":true,"app_running":true,"logged_in":true,"connected":{{{(connected ? "true" : "false")}}},"connecting":false,
+             "auto":{{{(auto ? "true" : "false")}}},"auto_connected":false,"linger_min":{{{linger}}},
+             "auto_note":"{{{(auto ? connected ? "Automatic: you connected it, so it stays on until you disconnect it." : "Automatic: off until a search or a download needs it." : "")}}}",
              "location":"{{{(connected ? "Amsterdam" : "")}}}","chosen_location":"{{{chosenLoc}}}","adapter_name_setting":"","bind_guard":false,"adapter":{{{(connected ? "{\"name\":\"Windscribe\",\"ip\":\"10.1.2.3\",\"up\":true}" : "null")}}},
              "firewall":"{{{(firewallOn ? "On" : "Off")}}}","data_used":"1.25 GB","data_limit":"10.00 GB","data_left":"8.75 GB","downloads_through_vpn":true,
              "protected":{"search":{{{(connected ? "true" : "false")}}},"downloads":{{{(connected ? "true" : "false")}}}},"holding_downloads":{{{(connected ? "false" : "true")}}},
              "proof":{"at":"2026-11-25T19:00:00","ok":{{{(proofOk ? "true" : "false")}}},"archivist_route":{"ip":"x","loc":"{{{(proofOk ? "NL" : "GB")}}}"},"download_route":{"ip":"x","loc":"{{{(proofOk ? "NL" : "GB")}}}"},"home":{"ip":"y","loc":"GB"},
                       "detail":"{{{(proofOk ? "Archivist and its downloads go through the VPN (NL); everything else stays home (GB)." : "The VPN isn't connected, so Archivist is on your home connection (GB).")}}}","current":true},
-             "paused_by_vpn":[],"problem":"{{{(connected ? "" : "Windscribe isn't connected")}}}",
+             "paused_by_vpn":[],"problem":"{{{(connected || auto ? "" : "Windscribe isn't connected")}}}",
              "programs":{"archivist":"{{{J(pyDir + "\\archivist-python.exe")}}}","aria2":"{{{J(aria2)}}}","aria2_real":"{{{J(aria2Real)}}}"}}
             """;
         m.Client.Fake = (call, body) =>
@@ -87,6 +91,8 @@ static class ArchivistScreenCheck
                 case "POST /api/vpn/firewall": firewallOn = false; return """{"ok":true}""";
                 case "POST /api/vpn/settings":
                     if (Field(body, "location") is { Length: > 0 } loc) chosenLoc = loc;
+                    if (Field(body, "auto") is "true" or "false") auto = Field(body, "auto") == "true";
+                    if (int.TryParse(Field(body, "linger"), out var lg)) linger = lg;
                     return """{"ok":true}""";
                 case "POST /api/sources/test": return """{"ok":true,"count":3,"ms":420}""";
                 case "POST /api/sources" when Field(body, "action") == "add":
@@ -207,6 +213,28 @@ static class ArchivistScreenCheck
             chosenLoc == "Amsterdam" && bodies.Last().Contains("\"location\":\"Amsterdam\"") && (string)page.ConnectBtn.Content == "Connect (Amsterdam)"
             && page.SettingsNote.Text.StartsWith("Saved. Location: Amsterdam · Netherlands")
             && page.LocationChips.Children.OfType<System.Windows.Controls.RadioButton>().Single(x => x.IsChecked == true).Content as string == "Amsterdam · Netherlands");
+        // Automatic: off until a search or download needs it.
+        c.Check("archivist settings: \"When the VPN is on\" offers Automatic or When I connect it; how long it stays on only shows for Automatic",
+            page.AutoChips.Children.Count == 2 && page.AutoChips.Children.OfType<System.Windows.Controls.RadioButton>().Last().IsChecked == true
+            && page.LingerSection.Visibility == Visibility.Collapsed);
+        page.AutoChips.Children.OfType<System.Windows.Controls.RadioButton>().First().IsChecked = true;
+        for (int i = 0; i < 20 && !auto; i++) c.Pump(Task.Delay(50));
+        c.Pump(Task.Delay(200)); page.Refresh();
+        page.LingerChips.Children.OfType<System.Windows.Controls.RadioButton>().First(x => (string)x.Content == "30 min").IsChecked = true;
+        for (int i = 0; i < 20 && linger != 30; i++) c.Pump(Task.Delay(50));
+        connected = false;
+        var resting = m.RefreshAsync(all: true); c.Pump(resting); page.Refresh();
+        c.Check("archivist settings: switched to Automatic (saved at once), 30 min after the last search or download; while it's off that's shown as normal, not a warning",
+            auto && linger == 30 && bodies.Any(b => b.Contains("\"auto\":true")) && page.LingerSection.Visibility == Visibility.Visible
+            && page.VpnTitle.Text.StartsWith("Off: Archivist switches it on") && page.VpnCard.BorderBrush == KitUi.Res("Border")
+            && page.SettingsNote.Text.Contains("stays on for 30 min"));
+        var restGuide = guide.RefreshAsync(); c.Pump(restGuide);
+        c.Check("archivist setup: with the VPN off between uses, the last proof still counts (split tunnelling shows as done)",
+            guide.Checks().Any(x => x.State == CheckState.Ok && x.Title.StartsWith("Proven")));
+        c.Shot("46-archivist-automatic");
+        connected = true;
+        var back = m.RefreshAsync(all: true); c.Pump(back); page.Refresh();
+
         void ShotAt(FrameworkElement card, string name)
         {
             page.Scroller.ScrollToVerticalOffset(card.TranslatePoint(new Point(0, 0), (UIElement)page.Scroller.Content).Y - 20);
