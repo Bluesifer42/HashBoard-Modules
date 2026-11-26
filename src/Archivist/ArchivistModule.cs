@@ -271,9 +271,36 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
         if (exe == null) return (new(), "HashBoard doesn't run Archivist with a Python it can see.");
         if (!own) return (new(), "Give Archivist its own Python first (the step above), so only Archivist goes through the VPN.");
         var list = new List<string> { exe };
-        foreach (var p in new[] { Vpn?.ProgramAria2 ?? "", Vpn?.ProgramAria2Real ?? "" })
-            if (p.Length > 0 && !list.Contains(p, StringComparer.OrdinalIgnoreCase)) list.Add(p);
-        return list.Count > 1 ? (list, null) : (new(), "Archivist hasn't said where aria2 (its downloader) is yet. Press Check again in a moment.");
+        void Add(string p) { if (p.Length > 0 && !list.Contains(p, StringComparer.OrdinalIgnoreCase)) list.Add(p); }
+        // aria2 (the downloader) only when downloads go through the VPN; set to the home connection, it stays out.
+        if (Vpn?.DownloadsThroughVpn != false)
+        {
+            Add(Vpn?.ProgramAria2 ?? "");
+            Add(Vpn?.ProgramAria2Real ?? "");
+            if (list.Count == 1) return (new(), "Archivist hasn't said where aria2 (its downloader) is yet. Press Check again in a moment.");
+        }
+        foreach (var p in JackettPrograms()) Add(p);     // Jackett asks the sites itself, so it rides the VPN too
+        return (list, null);
+    }
+
+    /// <summary>Jackett's program when HashBoard runs it, by its path and (scoop's "current" being a link) its real path.</summary>
+    public static List<string> JackettPrograms()
+    {
+        var list = new List<string>();
+        foreach (var s in Board.Host.Services.All)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(s.Command, "\"?([^\"]*?JackettConsole\\.exe)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (!m.Success) continue;
+            var exe = m.Groups[1].Value.Trim();
+            list.Add(exe);
+            try
+            {
+                if (Path.GetDirectoryName(exe) is { Length: > 0 } dir && new DirectoryInfo(dir).ResolveLinkTarget(true) is { } real)
+                    list.Add(Path.Combine(real.FullName, Path.GetFileName(exe)));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return list;
     }
 
     /// <summary>

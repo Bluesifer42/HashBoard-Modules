@@ -109,7 +109,8 @@ public sealed class ArchivistGuide : SetupGuide
                         "Press \"Check where traffic goes\" here.");
                 if (notYet == null) split.Do("Use the exported file", ctx => _m.PrepareWindscribeAsync(ctx), primary: true);
                 // The same programs, for adding by hand in Windscribe's Split Tunneling list instead (Inclusive).
-                foreach (var p in programs) split.Copy("Or by hand: " + (p.EndsWith(ArchivistModule.OwnPythonName, StringComparison.OrdinalIgnoreCase) ? "Archivist" : "aria2"), p);
+                foreach (var p in programs) split.Copy("Or by hand: " + (p.EndsWith(ArchivistModule.OwnPythonName, StringComparison.OrdinalIgnoreCase) ? "Archivist"
+                    : p.EndsWith("JackettConsole.exe", StringComparison.OrdinalIgnoreCase) ? "Jackett" : "aria2"), p);
             }
             else
             {

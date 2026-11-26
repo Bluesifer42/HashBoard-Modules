@@ -38,7 +38,7 @@ static class ArchivistScreenCheck
 
         bool connected = false, proofOk = false, firewallOn = true, downloading = true;
         string chosenLoc = "Netherlands";         // typed in an older Archivist: not one of Windscribe's place names
-        bool auto = false;
+        bool auto = false, dlVpn = true;
         int linger = 10;
         var posts = new List<string>();
         var bodies = new List<string>();
@@ -69,7 +69,7 @@ static class ArchivistScreenCheck
              "auto":{{{(auto ? "true" : "false")}}},"auto_connected":false,"linger_min":{{{linger}}},
              "auto_note":"{{{(auto ? connected ? "Automatic: you connected it, so it stays on until you disconnect it." : "Automatic: off until a search or a download needs it." : "")}}}",
              "location":"{{{(connected ? "Amsterdam" : "")}}}","chosen_location":"{{{chosenLoc}}}","adapter_name_setting":"","bind_guard":false,"adapter":{{{(connected ? "{\"name\":\"Windscribe\",\"ip\":\"10.1.2.3\",\"up\":true}" : "null")}}},
-             "firewall":"{{{(firewallOn ? "On" : "Off")}}}","data_used":"1.25 GB","data_limit":"10.00 GB","data_left":"8.75 GB","downloads_through_vpn":true,
+             "firewall":"{{{(firewallOn ? "On" : "Off")}}}","data_used":"1.25 GB","data_limit":"10.00 GB","data_left":"8.75 GB","downloads_through_vpn":{{{(dlVpn ? "true" : "false")}}},
              "protected":{"search":{{{(connected ? "true" : "false")}}},"downloads":{{{(connected ? "true" : "false")}}}},"holding_downloads":{{{(connected ? "false" : "true")}}},
              "proof":{"at":"2026-11-25T19:00:00","ok":{{{(proofOk ? "true" : "false")}}},"archivist_route":{"ip":"x","loc":"{{{(proofOk ? "NL" : "GB")}}}"},"download_route":{"ip":"x","loc":"{{{(proofOk ? "NL" : "GB")}}}"},"home":{"ip":"y","loc":"GB"},
                       "detail":"{{{(proofOk ? "Archivist and its downloads go through the VPN (NL); everything else stays home (GB)." : "The VPN isn't connected, so Archivist is on your home connection (GB).")}}}","current":true},
@@ -288,6 +288,20 @@ static class ArchivistScreenCheck
         page.CategoriesError.Visibility = Visibility.Collapsed;
         ShotAt(page.CategoriesCard, "46c-archivist-categories");
         page.Scroller.ScrollToTop();
+
+        // Downloads set to the home connection: split tunnelling is Archivist's own Python, plus Jackett when HashBoard
+        // runs it (it asks the sites itself), and aria2 stays out.
+        var jackettExe = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "jackett")).FullName, "JackettConsole.exe");
+        Board.Host.Services.Save(new ServiceSpec { Name = "jackett (test)", Group = "Media", Command = $"\"{jackettExe}\" --ListenPrivate --Port 9117" });
+        dlVpn = false;
+        var homeDl = m.RefreshAsync(all: true); c.Pump(homeDl);
+        var (progs, whyNot) = m.SplitPrograms();
+        c.Check("archivist setup: with downloads on the home connection, split tunnelling is Archivist's own Python and Jackett, without aria2: " + string.Join(" | ", progs.Select(Path.GetFileName)),
+            whyNot == null && progs.Count == 2 && progs[0].EndsWith(ArchivistModule.OwnPythonName) && progs[1].Equals(jackettExe, StringComparison.OrdinalIgnoreCase));
+        dlVpn = true;
+        var dlBack = m.RefreshAsync(all: true); c.Pump(dlBack);
+        var (progs2, _) = m.SplitPrograms();
+        c.Check("archivist setup: with downloads through the VPN, aria2 (both paths) is in it too", progs2.Count == 4 && progs2.Contains(aria2) && progs2.Contains(aria2Real));
 
         var status = c.Hb(new[] { "archivist", "status" });
         var vpn = c.Hb(new[] { "archivist", "vpn" });

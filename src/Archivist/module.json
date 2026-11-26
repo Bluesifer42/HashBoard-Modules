@@ -1,12 +1,12 @@
 {
   "id": "archivist",
   "name": "Archivist",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "kit": "1.0",
   "publisher": "HashBoard",
   "description": "HashBoard's side of Archivist, the downloader: what it's downloading, the VPN guard (searches and downloads only through Windscribe, held when it's off), its search sources, and a setup that walks you through Windscribe's sign-in and split tunnelling. Needs Archivist itself, run as a HashBoard service.",
   "glyph": "",
   "entry": "HashBoard.Archivist.dll",
   "adds": [ "the Archivist page in the sidebar, with all of Archivist's settings (the VPN, search sources, categories)", "Archivist setup (its service, its own Python, Windscribe)", "hb archivist status, hb archivist vpn" ],
-  "changes": [ "Automatic VPN (Archivist 1.3): off until a search or download needs it, switched on for it, and off again a set time after the last one (5, 10, 30 or 60 min). A connection you make yourself is never switched off for you.", "Archivist's settings are on its HashBoard page now (its phone page is a dashboard): the VPN, search sources (add, test, switch on or off, remove) and categories (add, change, remove).", "The VPN location is picked from Windscribe's own list, nearest first, only places that allow P2P and your plan can use (no typing). Needs Archivist 1.2." ]
+  "changes": [ "Split tunnelling follows where downloads go: on the home connection, aria2 is left out; Jackett (when HashBoard runs it) is put in, since it asks the sites itself.", "Automatic VPN (Archivist 1.3): off until a search or download needs it, switched on for it, and off again a set time after the last one (5, 10, 30 or 60 min). A connection you make yourself is never switched off for you.", "Archivist's settings are on its HashBoard page now (its phone page is a dashboard): the VPN, search sources (add, test, switch on or off, remove) and categories (add, change, remove).", "The VPN location is picked from Windscribe's own list, nearest first, only places that allow P2P and your plan can use (no typing). Needs Archivist 1.2." ]
 }

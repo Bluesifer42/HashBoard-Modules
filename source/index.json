@@ -4,12 +4,12 @@
   "publisher": "HashBoard",
   "about": "",
   "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2oGEfrBXXe\u002BrsoZFu2bFbWd/Zd05VzGRUpUAWpakQrfT/QQybA/EhSeM8iDqUBjX6ldCXizyiwoNoZX7SnX/1g==",
-  "updated": "2026-11-26T00:43:23.7189987+00:00",
+  "updated": "2026-11-26T02:26:28.5257352+00:00",
   "modules": [
     {
       "id": "archivist",
       "name": "Archivist",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "kit": "1.0",
       "publisher": "HashBoard",
       "description": "HashBoard\u0027s side of Archivist, the downloader: what it\u0027s downloading, the VPN guard (searches and downloads only through Windscribe, held when it\u0027s off), its search sources, and a setup that walks you through Windscribe\u0027s sign-in and split tunnelling. Needs Archivist itself, run as a HashBoard service.",
@@ -21,14 +21,15 @@
         "hb archivist status, hb archivist vpn"
       ],
       "changes": [
+        "Split tunnelling follows where downloads go: on the home connection, aria2 is left out; Jackett (when HashBoard runs it) is put in, since it asks the sites itself.",
         "Automatic VPN (Archivist 1.3): off until a search or download needs it, switched on for it, and off again a set time after the last one (5, 10, 30 or 60 min). A connection you make yourself is never switched off for you.",
         "Archivist\u0027s settings are on its HashBoard page now (its phone page is a dashboard): the VPN, search sources (add, test, switch on or off, remove) and categories (add, change, remove).",
         "The VPN location is picked from Windscribe\u0027s own list, nearest first, only places that allow P2P and your plan can use (no typing). Needs Archivist 1.2."
       ],
-      "file": "packages/archivist-0.3.0.zip",
-      "size": 94351,
-      "sha256": "f94f45a234af6cab57b239ec461e4fbb48ee1e1f8d08f9311b1b8d94726f24fc",
-      "released": "2026-11-26T00:43:23.7189987+00:00"
+      "file": "packages/archivist-0.3.1.zip",
+      "size": 95374,
+      "sha256": "7512ac0f42789b093f2bebf8b8674c896defff82bc85214856bbe7bbfa13d949",
+      "released": "2026-11-26T02:26:28.5257352+00:00"
     },
     {
       "id": "discs",
