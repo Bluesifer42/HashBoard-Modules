@@ -4,29 +4,30 @@
   "publisher": "HashBoard",
   "about": "",
   "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2oGEfrBXXe\u002BrsoZFu2bFbWd/Zd05VzGRUpUAWpakQrfT/QQybA/EhSeM8iDqUBjX6ldCXizyiwoNoZX7SnX/1g==",
-  "updated": "2026-11-25T21:34:22.2711068+00:00",
+  "updated": "2026-11-26T00:23:55.5631424+00:00",
   "modules": [
     {
       "id": "archivist",
       "name": "Archivist",
-      "version": "0.1.2",
+      "version": "0.2.0",
       "kit": "1.0",
       "publisher": "HashBoard",
       "description": "HashBoard\u0027s side of Archivist, the downloader: what it\u0027s downloading, the VPN guard (searches and downloads only through Windscribe, held when it\u0027s off), its search sources, and a setup that walks you through Windscribe\u0027s sign-in and split tunnelling. Needs Archivist itself, run as a HashBoard service.",
       "glyph": "\uE896",
       "private": false,
       "adds": [
-        "the Archivist page in the sidebar",
+        "the Archivist page in the sidebar, with all of Archivist\u0027s settings (the VPN, search sources, categories)",
         "Archivist setup (its service, its own Python, Windscribe)",
         "hb archivist status, hb archivist vpn"
       ],
       "changes": [
-        "Setup: split tunnelling without typing paths. Export your preferences from Windscribe, pick the file here, and HashBoard writes a copy with split tunnelling on (Inclusive) and only Archivist\u0027s programs switched on; you import it back in Windscribe. Your export is left as it was (importing it again undoes it)."
+        "Archivist\u0027s settings are on its HashBoard page now (its phone page is a dashboard): the VPN, search sources (add, test, switch on or off, remove) and categories (add, change, remove).",
+        "The VPN location is picked from Windscribe\u0027s own list, nearest first, only places that allow P2P and your plan can use (no typing). Needs Archivist 1.2."
       ],
-      "file": "packages/archivist-0.1.2.zip",
-      "size": 63524,
-      "sha256": "c93d91b541cfd72e1ae949158a98a9a87cb8d829e58fb8de412a7c77b9052c5a",
-      "released": "2026-11-25T21:34:22.2711068+00:00"
+      "file": "packages/archivist-0.2.0.zip",
+      "size": 91015,
+      "sha256": "152a9e54885cd050fbec02f8f3cebe0e3c5dcd127c6d4d411d63f2fd9f88c3f7",
+      "released": "2026-11-26T00:23:55.5631424+00:00"
     },
     {
       "id": "discs",

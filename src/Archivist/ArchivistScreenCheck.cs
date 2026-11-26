@@ -10,6 +10,17 @@ namespace HashBoard.Archivist;
 /// </summary>
 static class ArchivistScreenCheck
 {
+    /// <summary>Everything of type T inside an element (its logical tree, so it works before it's drawn).</summary>
+    static IEnumerable<T> Descendants<T>(object root) where T : DependencyObject
+    {
+        if (root is not DependencyObject d) yield break;
+        foreach (var ch in LogicalTreeHelper.GetChildren(d))
+        {
+            if (ch is T t) yield return t;
+            foreach (var x in Descendants<T>(ch)) yield return x;
+        }
+    }
+
     public static void Run(ModuleCheck c, ArchivistModule m)
     {
         var root = Directory.CreateDirectory(Path.Combine(Board.Host.DataDir, "archivist-fake")).FullName;
@@ -26,7 +37,26 @@ static class ArchivistScreenCheck
         static string J(string path) => path.Replace("\\", "\\\\");
 
         bool connected = false, proofOk = false, firewallOn = true, downloading = true;
+        string chosenLoc = "Netherlands";         // typed in an older Archivist: not one of Windscribe's place names
         var posts = new List<string>();
+        var bodies = new List<string>();
+        var sourceRows = new List<string> { """{"id":"archive","name":"Internet Archive","kind":"archive","enabled":true,"vpn":false,"builtin":true,"url":"archive.org","has_key":false,"key_hint":""}""" };
+        var cats = new Dictionary<string, (string Dest, string Mode)>(StringComparer.OrdinalIgnoreCase) { ["movies"] = (Path.Combine(root, "Movies"), "movie") };
+        string Cats() => "{\"categories\":[" + string.Join(",", cats.OrderBy(k => k.Key).Select(k =>
+            $$"""{"name":"{{k.Key}}","dest":"{{J(k.Value.Dest)}}","mode":"{{k.Value.Mode}}"}""")) + "]}";
+        const string locations = """
+            {"locations":[
+              {"country":"US East","cc":"US","city":"New York","value":"New York","pro":false,"tz_hours":-5.0},
+              {"country":"Netherlands","cc":"NL","city":"Amsterdam","value":"Amsterdam","pro":false,"tz_hours":1.0},
+              {"country":"Romania","cc":"RO","city":"Bucharest","value":"Bucharest","pro":false,"tz_hours":2.0},
+              {"country":"Japan","cc":"JP","city":"Tokyo","value":"Tokyo","pro":true,"tz_hours":9.0}],
+             "problem":"","chosen":"","free_plan":true,"fetched_at":"2026-11-26T00:30:00"}
+            """;
+        static string Field(string json, string name)
+        {
+            using var d = System.Text.Json.JsonDocument.Parse(json);
+            return d.RootElement.TryGetProperty(name, out var v) ? v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() ?? "" : v.GetRawText() : "";
+        }
         string Status() => $$$"""
             {"app":"Archivist","version":"1.1.0","jobs":{"active":{{{(downloading ? 1 : 0)}}},"queued":0,"done":57,"failed":0,"held_for_vpn":{{{(connected ? 0 : 2)}}},"total":60},
              "downloading":[{"gid":"a1","name":"Night of the Living Dead (1968)","state":"active","progress":0.42,"speed":2400000,"eta_seconds":600,"size":1500000000}],
@@ -34,7 +64,7 @@ static class ArchivistScreenCheck
             """;
         string Vpn() => $$$"""
             {"provider":"windscribe","installed":true,"app_running":true,"logged_in":true,"connected":{{{(connected ? "true" : "false")}}},"connecting":false,
-             "location":"{{{(connected ? "Amsterdam" : "")}}}","chosen_location":"Netherlands","adapter":{{{(connected ? "{\"name\":\"Windscribe\",\"ip\":\"10.1.2.3\",\"up\":true}" : "null")}}},
+             "location":"{{{(connected ? "Amsterdam" : "")}}}","chosen_location":"{{{chosenLoc}}}","adapter_name_setting":"","bind_guard":false,"adapter":{{{(connected ? "{\"name\":\"Windscribe\",\"ip\":\"10.1.2.3\",\"up\":true}" : "null")}}},
              "firewall":"{{{(firewallOn ? "On" : "Off")}}}","data_used":"1.25 GB","data_limit":"10.00 GB","data_left":"8.75 GB","downloads_through_vpn":true,
              "protected":{"search":{{{(connected ? "true" : "false")}}},"downloads":{{{(connected ? "true" : "false")}}}},"holding_downloads":{{{(connected ? "false" : "true")}}},
              "proof":{"at":"2026-11-25T19:00:00","ok":{{{(proofOk ? "true" : "false")}}},"archivist_route":{"ip":"x","loc":"{{{(proofOk ? "NL" : "GB")}}}"},"download_route":{"ip":"x","loc":"{{{(proofOk ? "NL" : "GB")}}}"},"home":{"ip":"y","loc":"GB"},
@@ -42,28 +72,39 @@ static class ArchivistScreenCheck
              "paused_by_vpn":[],"problem":"{{{(connected ? "" : "Windscribe isn't connected")}}}",
              "programs":{"archivist":"{{{J(pyDir + "\\archivist-python.exe")}}}","aria2":"{{{J(aria2)}}}","aria2_real":"{{{J(aria2Real)}}}"}}
             """;
-        const string sources = """{"sources":[{"id":"archive","name":"Internet Archive","kind":"archive","enabled":true,"vpn":false,"builtin":true}]}""";
         m.Client.Fake = (call, body) =>
         {
-            if (call.StartsWith("POST ")) posts.Add(call[5..]);
+            if (call.StartsWith("POST ")) { posts.Add(call[5..]); bodies.Add(body); }
             switch (call)
             {
                 case "GET /api/status": return Status();
                 case "GET /api/vpn": return Vpn();
-                case "GET /api/sources": return sources;
+                case "GET /api/sources": return "{\"sources\":[" + string.Join(",", sourceRows) + "]}";
+                case "GET /api/categories": return Cats();
+                case "GET /api/vpn/locations": case "GET /api/vpn/locations?fresh=1": return locations;
                 case "POST /api/vpn/connect": connected = true; return """{"ok":true}""";
                 case "POST /api/vpn/check": proofOk = connected; return """{"ok":true,"text":"checked"}""";
                 case "POST /api/vpn/firewall": firewallOn = false; return """{"ok":true}""";
+                case "POST /api/vpn/settings":
+                    if (Field(body, "location") is { Length: > 0 } loc) chosenLoc = loc;
+                    return """{"ok":true}""";
+                case "POST /api/sources/test": return """{"ok":true,"count":3,"ms":420}""";
+                case "POST /api/sources" when Field(body, "action") == "add":
+                    sourceRows.Add($$"""{"id":"s{{sourceRows.Count}}","name":"{{Field(body, "name")}}","kind":"{{Field(body, "kind")}}","enabled":true,"vpn":{{Field(body, "vpn")}},"builtin":false,"url":"{{Field(body, "url")}}","has_key":true,"key_hint":"{{Field(body, "key")[^4..]}}"}""");
+                    return """{"ok":true}""";
+                case "POST /api/categories" when Field(body, "action") == "save":
+                    cats[Field(body, "name")] = (Field(body, "dest"), Field(body, "mode"));
+                    return """{"ok":true}""";
                 default: return """{"ok":true}""";
             }
         };
 
         // A stand-in for HashBoard's Archivist service (never started), and another service on the same Python.
-        Board.Host.Services.Save(new ServiceSpec { Name = "torrent-mover-web", Group = "Media", Command = $"{python} serve.py", WorkingDir = Path.Combine(root, "torrent-mover") });
+        Board.Host.Services.Save(new ServiceSpec { Name = ArchivistInfo.ServiceName, Group = "Media", Command = $"{python} serve.py", WorkingDir = Path.Combine(root, "torrent-mover") });
         Board.Host.Services.Save(new ServiceSpec { Name = "python-neighbour (test)", Group = "Media", Command = $"\"{python}\" other.py", WorkingDir = root });
         c.ReloadModules(); c.Pump(Task.Delay(200));
         c.Check("archivist: an Archivist service that was already set up brings the module in by itself, and belongs to it",
-            c.IsAdded("archivist") && Board.Host.Services.Find("torrent-mover-web")?.Module == "archivist" && c.NavShown("archivist"));
+            c.IsAdded("archivist") && Board.Host.Services.Find(ArchivistInfo.ServiceName)?.Module == "archivist" && c.NavShown("archivist"));
         if (!c.IsAdded("archivist")) c.AddModule("archivist");
         m.Started();
         var first = m.RefreshAsync(all: true); c.Pump(first);
@@ -99,7 +140,7 @@ static class ArchivistScreenCheck
         var own = m.GiveOwnPythonAsync(); c.Pump(own);
         c.Check("archivist setup: Give Archivist its own Python copies it beside python.exe and points the service at the copy" + (own.Result != null ? ": " + own.Result : ""),
             own.Result == null && File.Exists(Path.Combine(pyDir, ArchivistModule.OwnPythonName))
-            && Board.Host.Services.Find("torrent-mover-web")?.Command.Contains(ArchivistModule.OwnPythonName) == true);
+            && Board.Host.Services.Find(ArchivistInfo.ServiceName)?.Command.Contains(ArchivistModule.OwnPythonName) == true);
 
         // Split tunnelling through Windscribe's own Export and Import: a made-up export in its 2.16 shape.
         var mine = guide.RefreshAsync(); c.Pump(mine);
@@ -147,6 +188,78 @@ static class ArchivistScreenCheck
         c.Check("archivist setup: with the route proven, split tunnelling shows as done",
             guide.Checks().Any(x => x.State == CheckState.Ok && x.Title.StartsWith("Proven")));
         c.Shot("45-archivist-connected");
+
+        // Settings live here now, not on Archivist's phone page: the VPN (location picked from Windscribe's list),
+        // search sources and categories.
+        c.Navigate("archivist"); c.Pump(Task.Delay(200));
+        var loaded = m.LoadLocationsAsync(); c.Pump(loaded);
+        page.Refresh(); c.Pump(Task.Delay(200));
+        var chips = page.LocationChips.Children.OfType<System.Windows.Controls.RadioButton>().ToList();
+        string[] labels = chips.Select(x => x.Content as string ?? "").ToArray();
+        c.Check("archivist settings: the location is picked from Windscribe's list (only what the free plan can use, no typing); one typed before shows as such and stays picked: " + string.Join(" | ", labels),
+            labels.Length == 4 && labels[0].StartsWith("Netherlands (typed before") && chips[0].IsChecked == true && labels.Contains("Amsterdam · Netherlands")
+            && labels.Contains("New York · US East") && !labels.Any(l => l.Contains("Tokyo")) && page.LocationNote.Text.Contains("UK isn't listed")
+            && page.LocationSection.Visibility == Visibility.Visible && page.ProviderChips.Children.Count == 3);
+        chips.First(x => (string)x.Content == "Amsterdam · Netherlands").IsChecked = true;
+        for (int i = 0; i < 20 && chosenLoc != "Amsterdam"; i++) c.Pump(Task.Delay(50));
+        c.Pump(Task.Delay(200)); page.Refresh();
+        c.Check("archivist settings: picking Amsterdam saves it at once, and Connect goes there",
+            chosenLoc == "Amsterdam" && bodies.Last().Contains("\"location\":\"Amsterdam\"") && (string)page.ConnectBtn.Content == "Connect (Amsterdam)"
+            && page.SettingsNote.Text.StartsWith("Saved. Location: Amsterdam · Netherlands")
+            && page.LocationChips.Children.OfType<System.Windows.Controls.RadioButton>().Single(x => x.IsChecked == true).Content as string == "Amsterdam · Netherlands");
+        void ShotAt(FrameworkElement card, string name)
+        {
+            page.Scroller.ScrollToVerticalOffset(card.TranslatePoint(new Point(0, 0), (UIElement)page.Scroller.Content).Y - 20);
+            c.Pump(Task.Delay(250));
+            c.Shot(name);
+        }
+        ShotAt(page.SettingsCard, "46a-archivist-vpn-settings");
+
+        page.AddSourceBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        page.NewSrcName.Text = "My indexer";
+        page.NewSrcUrl.Text = "https://indexer.example/api";
+        page.NewSrcKey.Password = "made-up-key-9876";
+        page.NewSourcePanel.Children.OfType<System.Windows.Controls.StackPanel>().Last().Children.OfType<System.Windows.Controls.Button>().First()
+            .RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        for (int i = 0; i < 20 && sourceRows.Count < 2; i++) c.Pump(Task.Delay(50));
+        c.Pump(Task.Delay(200)); page.Refresh();
+        string added = bodies.LastOrDefault(b => b.Contains("\"action\":\"add\"")) ?? "";
+        c.Check("archivist settings: a search source is added here (Torznab, through the VPN, its key sent once and only its end shown)",
+            sourceRows.Count == 2 && added.Contains("\"kind\":\"torznab\"") && added.Contains("\"vpn\":true") && added.Contains("made-up-key-9876")
+            && page.SourcesPanel.Children.Count == 2 && page.NewSourcePanel.Visibility == Visibility.Collapsed && page.NewSrcKey.Password == ""
+            && Descendants<System.Windows.Controls.TextBlock>(page.SourcesPanel).Any(t => t.Text.Contains("key ending 9876"))
+            && !Descendants<System.Windows.Controls.TextBlock>(page.SourcesPanel).Any(t => t.Text.Contains("made-up-key")));
+        var testBtn = Descendants<System.Windows.Controls.Button>(page.SourcesPanel.Children[1]).First(b => (string)b.Content == "Test");
+        testBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        c.Pump(Task.Delay(300));
+        c.Check("archivist settings: Test asks the source and says how it answered",
+            posts.Contains("/api/sources/test") && Descendants<System.Windows.Controls.TextBlock>(page.SourcesPanel.Children[1]).Any(t => t.Text == "It answered: 3 results in 0.4 s."));
+        ShotAt(page.SourcesCard, "46b-archivist-sources");
+
+        var anime = Path.Combine(root, "Anime");
+        page.CatName.Text = "anime"; page.CatDest.Text = anime;
+        page.CatModeChips.Children.OfType<System.Windows.Controls.RadioButton>().Last().IsChecked = true;
+        page.CatSaveBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        for (int i = 0; i < 20 && !cats.ContainsKey("anime"); i++) c.Pump(Task.Delay(50));
+        c.Pump(Task.Delay(200)); page.Refresh();
+        c.Check("archivist settings: a category is added with its folder and how its files are put away (shows: Show\\Season NN)",
+            cats.TryGetValue("anime", out var an) && an == (anime, "tv") && page.CategoriesPanel.Children.Count == 2 && page.CatName.Text == "" && (string)page.CatSaveBtn.Content == "Add category");
+        Descendants<System.Windows.Controls.Button>(page.CategoriesPanel.Children[0]).First(b => (string)b.Content == "Change")
+            .RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        bool editing = page.CatName.Text == "anime" && page.CatName.IsReadOnly && page.CatDest.Text == anime && (string)page.CatSaveBtn.Content == "Save category";
+        page.CatModeChips.Children.OfType<System.Windows.Controls.RadioButton>().First().IsChecked = true;
+        page.CatSaveBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        for (int i = 0; i < 20 && cats["anime"].Mode != "flat"; i++) c.Pump(Task.Delay(50));
+        c.Check("archivist settings: Change fills the form with that category (its name kept) and saves the change",
+            editing && cats["anime"].Mode == "flat" && cats.Count == 2);
+        page.CatName.Text = "x"; page.CatDest.Text = "relative\\folder";
+        page.CatSaveBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        c.Check("archivist settings: a folder that isn't a full path is refused before asking Archivist",
+            page.CategoriesError.Visibility == Visibility.Visible && !cats.ContainsKey("x"));
+        page.CatName.Text = page.CatDest.Text = "";
+        page.CategoriesError.Visibility = Visibility.Collapsed;
+        ShotAt(page.CategoriesCard, "46c-archivist-categories");
+        page.Scroller.ScrollToTop();
 
         var status = c.Hb(new[] { "archivist", "status" });
         var vpn = c.Hb(new[] { "archivist", "vpn" });

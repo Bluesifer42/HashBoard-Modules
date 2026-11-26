@@ -1,28 +1,51 @@
+using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using HashBoard.Kit;
 
 namespace HashBoard.Archivist;
 
+/// <summary>
+/// Archivist in HashBoard: how it's doing, the VPN guard, and all of its settings (the VPN, search sources, categories).
+/// Archivist's own page on the phone is a dashboard without settings.
+/// </summary>
 public partial class ArchivistPage : UserControl, IModulePage
 {
     readonly ArchivistModule _m;
-    string _sig = "";
+    string _sig = "", _setSig = "", _srcSig = "", _catSig = "";
     bool _busy;
+    string _newKind = "torznab", _catMode = "flat";
+    string? _editing;          // the category being changed; null while adding a new one
 
     public ArchivistPage(ArchivistModule module)
     {
         _m = module;
         InitializeComponent();
         _m.Changed += () => Dispatcher.InvokeAsync(Refresh);
-        IsVisibleChanged += async (_, _) => { if (IsVisible) { _sig = ""; await _m.RefreshAsync(all: true); } };
+        IsVisibleChanged += async (_, _) =>
+        {
+            if (!IsVisible) return;
+            _sig = _setSig = _srcSig = _catSig = "";
+            await _m.RefreshAsync(all: true);
+            await _m.LoadLocationsAsync();
+        };
+        KitUi.FillChips(NewSrcKindChips, new (string, object?)[] { ("Torznab", "torznab"), ("Torrent RSS feed", "rss") }, _newKind, k => _newKind = (string)k!);
+        FillModeChips();
     }
+
+    void FillModeChips() => KitUi.FillChips(CatModeChips, new (string, object?)[]
+        { ("As it is", "flat"), ("Films: Title (Year)", "movie"), ("Shows: Show\\Season NN", "tv") }, _catMode, md => _catMode = (string)md!);
 
     public void Refresh()
     {
+        RefreshSettings();
+        RefreshSources();
+        RefreshCategories();
+
         var st = _m.Status;
         var v = _m.Vpn;
-        var sig = $"{st}|{v}|{string.Join(",", _m.Sources)}|{_busy}";
+        var sig = $"{st}|{v}|{_busy}";
         if (sig == _sig) return;
         _sig = sig;
 
@@ -55,7 +78,7 @@ public partial class ArchivistPage : UserControl, IModulePage
             if (v.Provider == "windscribe") Line($"Windscribe: {(v.Installed ? v.AppRunning ? "open" : "closed" : "not installed")}" + (v.LoggedIn == true ? ", signed in" : v.LoggedIn == false ? ", NOT signed in" : "")
                 + (v.ChosenLocation.Length > 0 ? $" · location {v.ChosenLocation}" : " · no location chosen yet") + (v.Firewall != null ? $" · firewall {v.Firewall}" : ""));
             if (v.DataLimit.Length > 0) Line($"Used {v.DataUsed} of {v.DataLimit} this month" + (v.DataLeft.Length > 0 ? $" ({v.DataLeft} left)" : ""));
-            Line($"Searches through the VPN: {(v.ProtectedSearch ? "yes" : "not now")} · downloads: {(v.DownloadsThroughVpn ? v.ProtectedDownloads ? "through the VPN" : "held until it's on" : "on the home connection (switched off in Archivist)")}");
+            Line($"Searches through the VPN: {(v.ProtectedSearch ? "yes" : "not now")} · downloads: {(v.DownloadsThroughVpn ? v.ProtectedDownloads ? "through the VPN" : "held until it's on" : "on the home connection (switched off below)")}");
             if (v.PausedByVpn > 0) Line($"{v.PausedByVpn} download(s) paused by the guard; they carry on when the VPN is back.");
             if (v.Proof is { } p) Line($"Last check {(p.At is DateTime at ? at.ToString("ddd HH:mm") : "")}: " + (p.Ok ? "proven" : "not proven") + " · " + p.Detail, p.Ok && p.Current ? "" : "Warn");
             bool ws = v.Provider == "windscribe" && v.Installed;
@@ -78,16 +101,268 @@ public partial class ArchivistPage : UserControl, IModulePage
                 + (d.EtaSeconds is int e ? " · " + KitUi.Left(TimeSpan.FromSeconds(e)) : "") + (d.State.Length > 0 && d.State != "active" ? $" · {d.State}" : ""), 3));
             DownloadsPanel.Children.Add(box);
         }
-
-        // sources
-        SourcesPanel.Children.Clear();
-        foreach (var s in _m.Sources)
-            SourcesPanel.Children.Add(new TextBlock
-            {
-                Text = $"{s.Name}  ·  {(s.Kind == "archive" ? "the Internet Archive" : s.Kind)}  ·  {(s.Enabled ? "on" : "off")}{(s.Vpn ? " · through the VPN" : "")}{(s.Builtin ? " · built in" : "")}",
-                Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap,
-            });
     }
+
+    // ------------------------------------------------------------------ VPN settings
+
+    /// <summary>"Amsterdam · Netherlands", "New York · US East", "Hong Kong".</summary>
+    public static string LocationLabel(LocationRow r) => r.Country.Length == 0 || r.Country.Equals(r.City, StringComparison.OrdinalIgnoreCase) ? r.City : $"{r.City} · {r.Country}";
+
+    void RefreshSettings()
+    {
+        var v = _m.Vpn;
+        var locs = _m.Locations;
+        var sig = $"{v?.Provider}|{v?.ChosenLocation}|{v?.AdapterSetting}|{v?.DownloadsThroughVpn}|{v?.BindGuard}|{locs?.FetchedAt}|{locs?.Problem}|{locs?.Rows.Count}|{locs?.FreePlan}";
+        if (sig == _setSig) return;
+        _setSig = sig;
+
+        ProviderChips.IsEnabled = LocationChips.IsEnabled = DownloadsSwitch.IsEnabled = BindSwitch.IsEnabled = v != null;
+        KitUi.FillChips(ProviderChips, new (string, object?)[] { ("Windscribe (its app)", "windscribe"), ("Another VPN (by its network adapter)", "adapter"), ("None", "none") },
+            v?.Provider, p => _ = SaveVpnAsync(new { provider = (string)p! }, "VPN: " + p switch { "windscribe" => "Windscribe.", "adapter" => "another VPN, found by its network adapter.", _ => "none. Archivist searches and downloads on your home connection." }));
+        LocationSection.Visibility = v?.Provider == "windscribe" ? Visibility.Visible : Visibility.Collapsed;
+        AdapterSection.Visibility = v?.Provider == "adapter" ? Visibility.Visible : Visibility.Collapsed;
+        if (!AdapterBox.IsKeyboardFocusWithin) AdapterBox.Text = v?.AdapterSetting ?? "";
+        DownloadsSwitch.IsChecked = v?.DownloadsThroughVpn == true;
+        BindSwitch.IsChecked = v?.BindGuard == true;
+
+        // The location: picked from Windscribe's own list, nearest first, never typed.
+        string chosen = v?.ChosenLocation ?? "";
+        var usable = locs?.Usable(TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalHours) ?? new List<LocationRow>();
+        var match = usable.FirstOrDefault(r => r.Value.Equals(chosen, StringComparison.OrdinalIgnoreCase));
+        var items = usable.Select(r => (LocationLabel(r), (object?)r.Value)).ToList();
+        if (chosen.Length > 0 && match == null) items.Insert(0, ($"{chosen} (typed before; not in Windscribe's list)", chosen));
+        KitUi.FillChips(LocationChips, items, match?.Value ?? (chosen.Length > 0 ? chosen : null), loc =>
+        {
+            var row = usable.FirstOrDefault(r => r.Value == (string)loc!);
+            _ = SaveVpnAsync(new { location = (string)loc! }, $"Location: {(row != null ? LocationLabel(row) : loc)}. Archivist's Connect goes there from now on"
+                + (_m.Vpn?.Connected == true ? "; the VPN stays where it is until it next connects." : "."));
+        });
+        LocationNote.Text = locs == null ? (v == null ? "" : "Asking Archivist for Windscribe's locations...")
+            : (locs.Problem.Length > 0 ? locs.Problem + " " : "")
+              + (usable.Count == 0 ? "" : $"Nearest first. Only places that allow P2P{(locs.FreePlan ? " and your free plan can use" : "")}. The UK isn't listed: getting past its blocks is what the VPN is for.");
+    }
+
+    async Task SaveVpnAsync(object body, string done)
+    {
+        SettingsError.Visibility = SettingsNote.Visibility = Visibility.Collapsed;
+        var err = await _m.PostAsync("/api/vpn/settings", body, "saving the VPN settings");
+        if (err != null) { SettingsError.Text = err; SettingsError.Visibility = Visibility.Visible; _setSig = ""; RefreshSettings(); return; }
+        SettingsNote.Text = "Saved. " + done;
+        SettingsNote.Visibility = Visibility.Visible;
+    }
+
+    async void DownloadsSwitch_Click(object sender, RoutedEventArgs e)
+    {
+        bool on = DownloadsSwitch.IsChecked == true;
+        if (!on && !KitUi.Confirm("Let downloads use your home connection?\n\nWhile the VPN is off, Archivist would download over your own connection instead of waiting for it."))
+        { DownloadsSwitch.IsChecked = true; return; }
+        await SaveVpnAsync(new { downloads = on }, on ? "Downloads wait for the VPN while it's off." : "Downloads use your home connection while the VPN is off.");
+    }
+
+    async void BindSwitch_Click(object sender, RoutedEventArgs e)
+    {
+        bool on = BindSwitch.IsChecked == true;
+        await SaveVpnAsync(new { bind_guard = on }, on ? "The downloader is tied to the VPN's adapter (it restarts to do that)." : "The downloader isn't tied to an adapter.");
+    }
+
+    async void SaveAdapter_Click(object sender, RoutedEventArgs e) =>
+        await SaveVpnAsync(new { adapter = AdapterBox.Text.Trim() }, $"Archivist looks for a network adapter named like \"{AdapterBox.Text.Trim()}\".");
+
+    async void RefreshLoc_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshLocBtn.IsEnabled = false;
+        LocationNote.Text = "Asking Windscribe for its locations...";
+        try { await _m.LoadLocationsAsync(fresh: true); }
+        finally { RefreshLocBtn.IsEnabled = true; _setSig = ""; RefreshSettings(); }
+    }
+
+    // ------------------------------------------------------------------ search sources
+
+    static string KindText(string kind) => kind switch { "archive" => "built in", "torznab" => "Torznab", "rss" => "torrent RSS", _ => kind };
+
+    void RefreshSources()
+    {
+        var sig = string.Join(";", _m.Sources);
+        if (sig == _srcSig) return;
+        _srcSig = sig;
+        SourcesPanel.Children.Clear();
+        foreach (var s in _m.Sources) SourcesPanel.Children.Add(SourceRowUi(s));
+    }
+
+    UIElement SourceRowUi(SourceRow s)
+    {
+        var box = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
+        var head = new DockPanel();
+        var btns = new StackPanel { Orientation = Orientation.Horizontal };
+        DockPanel.SetDock(btns, Dock.Right);
+        var result = KitUi.Muted("", 4);
+        result.Visibility = Visibility.Collapsed;
+        btns.Children.Add(KitUi.Button("Test", async (b, _) =>
+        {
+            ((Button)b).IsEnabled = false;
+            result.Text = "Asking it..."; result.Visibility = Visibility.Visible;
+            result.Text = await TestSourceAsync(s.Id);
+            ((Button)b).IsEnabled = true;
+        }, tip: "Asks this source for a few results"));
+        if (!s.Builtin)
+        {
+            var rm = KitUi.Ghost("Remove", async (_, _) =>
+            {
+                if (!KitUi.Confirm($"Remove the search source \"{s.Name}\"?\n\nIts saved key goes with it.")) return;
+                await SourceAsync(new { action = "remove", id = s.Id });
+            });
+            rm.Margin = new Thickness(8, 0, 0, 0);
+            btns.Children.Add(rm);
+        }
+        head.Children.Add(btns);
+        head.Children.Add(new TextBlock { Text = $"{s.Name}  ·  {KindText(s.Kind)}", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+        box.Children.Add(head);
+        if (s.Url.Length > 0 || s.HasKey) box.Children.Add(KitUi.Muted(s.Url + (s.HasKey ? $"{(s.Url.Length > 0 ? " · " : "")}key ending {s.KeyHint}" : ""), 2));
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+        var on = new CheckBox { Style = KitUi.Style("Switch"), Content = "On", IsChecked = s.Enabled };
+        on.Click += async (_, _) => await SourceAsync(new { action = "update", id = s.Id, enabled = on.IsChecked == true });
+        var vpn = new CheckBox { Style = KitUi.Style("Switch"), Content = "Through the VPN", IsChecked = s.Vpn, Margin = new Thickness(24, 0, 0, 0) };
+        vpn.Click += async (_, _) => await SourceAsync(new { action = "update", id = s.Id, vpn = vpn.IsChecked == true });
+        row.Children.Add(on);
+        row.Children.Add(vpn);
+        box.Children.Add(row);
+        box.Children.Add(result);
+        return box;
+    }
+
+    async Task<bool> SourceAsync(object body)
+    {
+        SourcesError.Visibility = Visibility.Collapsed;
+        var err = await _m.PostAsync("/api/sources", body, "changing the search sources");
+        _srcSig = ""; RefreshSources();
+        if (err == null) return true;
+        SourcesError.Text = err; SourcesError.Visibility = Visibility.Visible;
+        return false;
+    }
+
+    async Task<string> TestSourceAsync(string id)
+    {
+        var json = await _m.Client.PostAsync("/api/sources/test", new { id, q = "" });
+        if (json == null) return "Archivist didn't answer.";
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var r = doc.RootElement;
+            if (r.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True)
+            {
+                long n = r.TryGetProperty("count", out var c) && c.ValueKind == JsonValueKind.Number ? c.GetInt64() : 0;
+                double ms = r.TryGetProperty("ms", out var t) && t.ValueKind == JsonValueKind.Number ? t.GetDouble() : 0;
+                return $"It answered: {n} result{(n == 1 ? "" : "s")} in {ms / 1000:0.0} s.";
+            }
+            return "It didn't answer properly: " + (r.TryGetProperty("error", out var e) ? e.GetString() : "no reason given");
+        }
+        catch (JsonException) { return "Archivist's answer couldn't be read."; }
+    }
+
+    void AddSourceToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool show = NewSourcePanel.Visibility != Visibility.Visible;
+        NewSourcePanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        AddSourceBtn.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        SourcesError.Visibility = Visibility.Collapsed;
+        if (!show) { NewSrcName.Text = NewSrcUrl.Text = ""; NewSrcKey.Clear(); }
+    }
+
+    async void AddSource_Click(object sender, RoutedEventArgs e)
+    {
+        if (NewSrcUrl.Text.Trim().Length == 0) { SourcesError.Text = "Give its address (https://...)."; SourcesError.Visibility = Visibility.Visible; return; }
+        if (await SourceAsync(new { action = "add", name = NewSrcName.Text.Trim(), kind = _newKind, url = NewSrcUrl.Text.Trim(), key = NewSrcKey.Password, vpn = NewSrcVpn.IsChecked == true }))
+            AddSourceToggle_Click(sender, e);
+    }
+
+    // ------------------------------------------------------------------ categories
+
+    public static string ModeText(string mode) => mode switch { "movie" => "films: Title (Year)", "tv" => "shows: Show\\Season NN", _ => "as it is" };
+
+    void RefreshCategories()
+    {
+        var sig = string.Join(";", _m.Categories) + "|" + (_m.Vpn != null);
+        if (sig == _catSig) return;
+        _catSig = sig;
+        CategoriesPanel.Children.Clear();
+        if (_m.Categories.Count == 0 && _m.Vpn != null) CategoriesPanel.Children.Add(KitUi.Muted("None yet. Add one below; Archivist's phone page offers them when you add a download.", 10));
+        foreach (var c in _m.Categories)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(btns, Dock.Right);
+            btns.Children.Add(KitUi.Ghost("Change", (_, _) => EditCategory(c)));
+            var rm = KitUi.Ghost("Remove", async (_, _) =>
+            {
+                if (!KitUi.Confirm($"Remove the category \"{c.Name}\"?\n\nIts folder and what's in it stay as they are; new downloads just can't be filed under it.")) return;
+                await CategoryAsync(new { action = "remove", name = c.Name });
+            });
+            rm.Margin = new Thickness(8, 0, 0, 0);
+            btns.Children.Add(rm);
+            row.Children.Add(btns);
+            var text = new StackPanel();
+            text.Children.Add(new TextBlock { Text = c.Name, FontWeight = FontWeights.SemiBold });
+            text.Children.Add(KitUi.Muted($"{c.Dest} · {ModeText(c.Mode)}", 2));
+            row.Children.Add(text);
+            CategoriesPanel.Children.Add(row);
+        }
+    }
+
+    void EditCategory(CategoryRow c)
+    {
+        _editing = c.Name;
+        CatName.Text = c.Name; CatName.IsReadOnly = true;
+        CatDest.Text = c.Dest;
+        _catMode = c.Mode; FillModeChips();
+        CatFormTitle.Text = $"CHANGE \"{c.Name}\"";
+        CatSaveBtn.Content = "Save category";
+        CatCancelBtn.Visibility = Visibility.Visible;
+        CategoriesError.Visibility = Visibility.Collapsed;
+        CatDest.Focus();
+    }
+
+    void ResetCategoryForm()
+    {
+        _editing = null;
+        CatName.Text = CatDest.Text = ""; CatName.IsReadOnly = false;
+        _catMode = "flat"; FillModeChips();
+        CatFormTitle.Text = "ADD A CATEGORY";
+        CatSaveBtn.Content = "Add category";
+        CatCancelBtn.Visibility = Visibility.Collapsed;
+    }
+
+    void CatCancel_Click(object sender, RoutedEventArgs e) { ResetCategoryForm(); CategoriesError.Visibility = Visibility.Collapsed; }
+
+    void CatBrowse_Click(object sender, RoutedEventArgs e)
+    {
+        if (Board.Host.ScreenCheck) return;
+        var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Where this category's finished downloads go" };
+        if (Directory.Exists(CatDest.Text)) dlg.InitialDirectory = CatDest.Text;
+        if (dlg.ShowDialog(Window.GetWindow(this)) == true) CatDest.Text = dlg.FolderName;
+    }
+
+    async void CatSave_Click(object sender, RoutedEventArgs e)
+    {
+        string name = CatName.Text.Trim(), dest = CatDest.Text.Trim();
+        string? why = name.Length == 0 ? "Give the category a name (e.g. anime)."
+            : dest.Length == 0 || !System.IO.Path.IsPathFullyQualified(dest) ? "Choose its folder (a full path, e.g. F:\\Media\\Anime)." : null;
+        if (why != null) { CategoriesError.Text = why; CategoriesError.Visibility = Visibility.Visible; return; }
+        if (_editing == null && _m.Categories.Any(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            && !KitUi.Confirm($"There's already a category called \"{name}\". Change it to this folder?")) return;
+        if (await CategoryAsync(new { action = "save", name, dest, mode = _catMode })) ResetCategoryForm();
+    }
+
+    async Task<bool> CategoryAsync(object body)
+    {
+        CategoriesError.Visibility = Visibility.Collapsed;
+        var err = await _m.PostAsync("/api/categories", body, "changing the categories");
+        _catSig = ""; RefreshCategories();
+        if (err == null) return true;
+        CategoriesError.Text = err; CategoriesError.Visibility = Visibility.Visible;
+        return false;
+    }
+
+    // ------------------------------------------------------------------ the VPN guard's buttons
 
     async Task Do(Func<Task<string?>> act)
     {
@@ -103,7 +378,7 @@ public partial class ArchivistPage : UserControl, IModulePage
     async void Connect_Click(object sender, RoutedEventArgs e)
     {
         var where = _m.Vpn?.ChosenLocation ?? "";
-        if (where.Length == 0) { VpnError.Text = "Choose a location first, in Archivist's VPN settings (Search sources & VPN on its page)."; VpnError.Visibility = Visibility.Visible; return; }
+        if (where.Length == 0) { VpnError.Text = "Choose a location first, under VPN settings below."; VpnError.Visibility = Visibility.Visible; return; }
         await Do(async () =>
         {
             var err = await _m.PostAsync("/api/vpn/connect", new { location = where }, "connecting");

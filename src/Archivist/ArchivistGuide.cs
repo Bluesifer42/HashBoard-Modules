@@ -100,7 +100,7 @@ public sealed class ArchivistGuide : SetupGuide
                             ? "Press \"Use the exported file\" here and pick it. HashBoard writes a copy beside it with split tunnelling on (Inclusive) and only Archivist's programs switched on; everything else stays as you had it."
                             : "Then come back here: " + notYet,
                         $"In Windscribe, while it's disconnected: {where} > Import, and pick the copy (its path is copied for you).",
-                        "Connect Windscribe to a location outside the UK (closer is faster; Archivist's VPN settings remember where).",
+                        "Pick a location under VPN settings on the Archivist page (Windscribe's own list, nearest first) and press Connect there.",
                         "Press \"Check where traffic goes\" here.");
                 if (notYet == null) split.Do("Use the exported file", ctx => _m.PrepareWindscribeAsync(ctx), primary: true);
                 // The same programs, for adding by hand in Windscribe's Split Tunneling list instead (Inclusive).
@@ -110,7 +110,7 @@ public sealed class ArchivistGuide : SetupGuide
             {
                 split = SetupCheck.Warn("Split tunnelling: ready to import into Windscribe", _m.PreparedSummary)
                     .Walk($"In Windscribe, while it's disconnected: {where} > Import, and pick the file below (its path is copied: paste it in the file box).",
-                        "Connect Windscribe to a location outside the UK (closer is faster; Archivist's VPN settings remember where).",
+                        "Pick a location under VPN settings on the Archivist page (Windscribe's own list, nearest first) and press Connect there.",
                         "Press \"Check where traffic goes\" here.")
                     .Copy("File to import", prepared);
                 if (notYet == null) split.Do("Use another export", ctx => _m.PrepareWindscribeAsync(ctx));
@@ -121,12 +121,12 @@ public sealed class ArchivistGuide : SetupGuide
         list.Add(split);
 
         if (v.Firewall is string fw && fw.Equals("on", StringComparison.OrdinalIgnoreCase))
-            list.Add(SetupCheck.Warn("Windscribe's firewall is on", "It blocks everything that isn't going through the VPN, which can cut Tailscale (your phone's way in). Archivist's own guard already holds downloads when the VPN is off.")
+            list.Add(SetupCheck.Warn("Windscribe's firewall is on", "It blocks everything that isn't going through the VPN, which can cut Tailscale (your phone's way in), and unless \"Allow LAN traffic\" is on, your home network too (the TV's Jellyfin). Archivist's own guard already holds downloads when the VPN is off. In Windscribe, Preferences > Connection > Firewall Mode: Manual stops it coming back on at every connect.")
                 .Do("Turn Windscribe's firewall off", _ => _m.PostAsync("/api/vpn/firewall", new { on = false }, "the firewall"), confirm: "Turn Windscribe's firewall off?\n\nArchivist keeps holding its downloads whenever the VPN is off; Tailscale and everything else carry on as normal."));
 
         if (v.ChosenLocation.Length == 0)
-            list.Add(SetupCheck.Warn("No VPN location chosen", "Pick one outside the UK in Archivist's VPN settings (Search sources & VPN on its page). Any non-UK location gets past the UK blocks; a nearby one downloads faster.")
-                .Open("Open Archivist", _m.PageUrl));
+            list.Add(SetupCheck.Warn("No VPN location chosen", "Pick one under VPN settings on the Archivist page: Windscribe's own list, nearest first, only places that allow P2P. Any of them gets past the UK blocks; a nearby one downloads faster.")
+                .Do("Show the Archivist page", _ => { Board.Host.ShowPage("archivist"); return Task.FromResult<string?>(null); }));
         else list.Add(SetupCheck.Ok("VPN location: " + v.ChosenLocation));
 
         if (st is { Held: > 0 } || v.PausedByVpn > 0)

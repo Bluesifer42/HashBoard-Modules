@@ -66,6 +66,39 @@ Check("archivist: its VPN state is read; unknowns stay unknown (sign-in, firewal
 Check("archivist: an answer that isn't JSON, or isn't the expected shape, gives nothing or blanks (never an error)",
     ArchivistApi.ParseStatus("<html>") == null && ArchivistApi.ParseVpn("[]") is { Provider: "", Installed: false } && ArchivistApi.ParseSources("{}").Count == 0);
 Check("archivist: its search sources are listed", ArchivistApi.ParseSources("""{"sources":[{"id":"archive","name":"Internet Archive","kind":"archive","enabled":true,"vpn":false,"builtin":true}]}""").Single() is { Builtin: true, Vpn: false });
+Check("archivist: a source's address and whether it has a key are read (the key itself never comes back)",
+    ArchivistApi.ParseSources("""{"sources":[{"id":"a1","name":"Mine","kind":"torznab","enabled":true,"vpn":true,"builtin":false,"url":"https://x/api","has_key":true,"key_hint":"4321"}]}""").Single()
+        is { Url: "https://x/api", HasKey: true, KeyHint: "4321", Builtin: false });
+Check("archivist: the VPN settings come with the state (adapter name, hard guard)",
+    ArchivistApi.ParseVpn("""{"provider":"adapter","adapter_name_setting":"WireGuard","bind_guard":true}""") is { AdapterSetting: "WireGuard", BindGuard: true });
+
+// Windscribe's locations, for the picker
+var locs = ArchivistApi.ParseLocations("""
+    {"locations":[
+      {"country":"US East","cc":"US","city":"New York","value":"New York","pro":false,"tz_hours":-5.0},
+      {"country":"Japan","cc":"JP","city":"Tokyo","value":"Tokyo","pro":true,"tz_hours":9.0},
+      {"country":"Netherlands","cc":"NL","city":"Amsterdam","value":"Amsterdam","pro":false,"tz_hours":1.0},
+      {"country":"Romania","cc":"RO","city":"Bucharest","value":"Bucharest","pro":false,"tz_hours":2.0},
+      {"country":"Hong Kong","cc":"HK","city":"Hong Kong","value":"Hong Kong","pro":false},
+      {"country":"nowhere","value":""}],
+     "problem":"","chosen":"Amsterdam","free_plan":true,"fetched_at":"2026-11-26T00:30:00"}
+    """)!;
+Check("archivist: Windscribe's locations are read (a row without a value is left out)",
+    locs.Rows.Count == 5 && locs.Chosen == "Amsterdam" && locs.FreePlan && locs.FetchedAt == new DateTime(2026, 11, 26, 0, 30, 0) && locs.Rows[4].TzHours == null);
+Check("archivist: on a free plan the picker shows only what it can use, nearest first (from the UK: Amsterdam, Bucharest, New York; unknown hours last)",
+    locs.Usable(0).Select(r => r.City).SequenceEqual(new[] { "Amsterdam", "Bucharest", "New York", "Hong Kong" }));
+Check("archivist: on Pro, Pro places are shown too; nearest is from wherever the PC is (here Tokyo's)",
+    (locs with { FreePlan = false }).Usable(9).Select(r => r.City).First() == "Tokyo");
+Check("archivist: a place reads as city and region, once when they're the same",
+    ArchivistPage.LocationLabel(locs.Rows[0]) == "New York · US East" && ArchivistPage.LocationLabel(locs.Rows[4]) == "Hong Kong");
+Check("archivist: no answer, or not the expected shape, gives no list or an empty one", ArchivistApi.ParseLocations("<html>") == null && ArchivistApi.ParseLocations("{}")!.Rows.Count == 0);
+
+// categories
+var cats = ArchivistApi.ParseCategories("""{"categories":[{"name":"movies","dest":"F:\\Media\\Movies","mode":"movie"},{"name":"misc","dest":"D:\\x"},{"name":"","dest":"D:\\y"}]}""");
+Check("archivist: categories are read (no mode = as it is; a nameless one is left out)",
+    cats.Count == 2 && cats[0] == new CategoryRow("movies", @"F:\Media\Movies", "movie") && cats[1].Mode == "flat" && ArchivistApi.ParseCategories("nope").Count == 0);
+Check("archivist: how a category's files are put away, in words",
+    ArchivistPage.ModeText("movie") == "films: Title (Year)" && ArchivistPage.ModeText("tv") == "shows: Show\\Season NN" && ArchivistPage.ModeText("flat") == "as it is");
 
 // ------------------------------------------------------------------ archivist: Windscribe's exported preferences, edited for split tunnelling
 // Shaped like Windscribe 2.16's Export (Preferences > Advanced Options > App Preferences), from its open-source app.

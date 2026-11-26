@@ -20,9 +20,23 @@ public sealed record VpnState(
     string Provider, bool Installed, bool AppRunning, bool? LoggedIn, bool Connected, bool Connecting, string Location, string ChosenLocation,
     string? AdapterName, string? Firewall, string DataUsed, string DataLimit, string DataLeft, bool DownloadsThroughVpn,
     bool ProtectedSearch, bool ProtectedDownloads, bool Holding, VpnProof? Proof, int PausedByVpn, string Problem,
-    string ProgramArchivist, string ProgramAria2, string ProgramAria2Real);
+    string ProgramArchivist, string ProgramAria2, string ProgramAria2Real, string AdapterSetting = "", bool BindGuard = false);
 
-public sealed record SourceRow(string Id, string Name, string Kind, bool Enabled, bool Vpn, bool Builtin);
+/// <summary>A search source; the API key itself never leaves Archivist (only whether there is one, and its last 4).</summary>
+public sealed record SourceRow(string Id, string Name, string Kind, bool Enabled, bool Vpn, bool Builtin, string Url = "", bool HasKey = false, string KeyHint = "");
+
+/// <summary>A Windscribe city: Value is what Archivist asks Windscribe to connect to. Pro = needs Windscribe Pro.</summary>
+public sealed record LocationRow(string Country, string Cc, string City, string Value, bool Pro, double? TzHours);
+
+public sealed record LocationList(IReadOnlyList<LocationRow> Rows, string Problem, string Chosen, bool FreePlan, DateTime? FetchedAt)
+{
+    /// <summary>The cities the plan can use, nearest first (by hours from UTC), then in Windscribe's own order.</summary>
+    public List<LocationRow> Usable(double localHours) => Rows.Select((r, i) => (r, i)).Where(x => !FreePlan || !x.r.Pro)
+        .OrderBy(x => x.r.TzHours is double h ? Math.Abs(h - localHours) : 99).ThenBy(x => x.i).Select(x => x.r).ToList();
+}
+
+/// <summary>Where a category's finished downloads go. Mode: flat (as it is), movie (Title (Year)\), tv (Show\Season NN\).</summary>
+public sealed record CategoryRow(string Name, string Dest, string Mode);
 
 public static class ArchivistApi
 {
@@ -79,7 +93,7 @@ public static class ArchivistApi
                 B(prot, "search"), B(prot, "downloads"), B(r, "holding_downloads"),
                 proof.ValueKind == JsonValueKind.Object ? new VpnProof(at, B(proof, "ok"), ParseRoute(O(proof, "archivist_route")), ParseRoute(O(proof, "download_route")), ParseRoute(O(proof, "home")), S(proof, "detail"), B(proof, "current")) : null,
                 paused.ValueKind == JsonValueKind.Array ? paused.GetArrayLength() : (int)L(r, "paused_by_vpn"), S(r, "problem"),
-                S(programs, "archivist"), S(programs, "aria2"), S(programs, "aria2_real"));
+                S(programs, "archivist"), S(programs, "aria2"), S(programs, "aria2_real"), S(r, "adapter_name_setting"), B(r, "bind_guard"));
         }
         catch (JsonException) { return null; }
     }
@@ -91,7 +105,38 @@ public static class ArchivistApi
             using var doc = JsonDocument.Parse(json);
             var arr = O(doc.RootElement, "sources");
             return arr.ValueKind == JsonValueKind.Array
-                ? arr.EnumerateArray().Select(s => new SourceRow(S(s, "id"), S(s, "name"), S(s, "kind"), B(s, "enabled"), B(s, "vpn"), B(s, "builtin"))).ToList()
+                ? arr.EnumerateArray().Select(s => new SourceRow(S(s, "id"), S(s, "name"), S(s, "kind"), B(s, "enabled"), B(s, "vpn"), B(s, "builtin"),
+                    S(s, "url"), B(s, "has_key"), S(s, "key_hint"))).ToList()
+                : new();
+        }
+        catch (JsonException) { return new(); }
+    }
+
+    public static LocationList? ParseLocations(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var r = doc.RootElement;
+            var arr = O(r, "locations");
+            var rows = arr.ValueKind == JsonValueKind.Array
+                ? arr.EnumerateArray().Where(x => S(x, "value").Length > 0).Select(x => new LocationRow(S(x, "country"), S(x, "cc"), S(x, "city"), S(x, "value"), B(x, "pro"),
+                    O(x, "tz_hours").ValueKind == JsonValueKind.Number ? D(x, "tz_hours") : null)).ToList()
+                : new List<LocationRow>();
+            DateTime? at = DateTime.TryParse(S(r, "fetched_at"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var t) ? t : null;
+            return new LocationList(rows, S(r, "problem"), S(r, "chosen"), B(r, "free_plan"), at);
+        }
+        catch (JsonException) { return null; }
+    }
+
+    public static List<CategoryRow> ParseCategories(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var arr = O(doc.RootElement, "categories");
+            return arr.ValueKind == JsonValueKind.Array
+                ? arr.EnumerateArray().Select(c => new CategoryRow(S(c, "name"), S(c, "dest"), S(c, "mode") is { Length: > 0 } md ? md : "flat")).Where(c => c.Name.Length > 0).ToList()
                 : new();
         }
         catch (JsonException) { return new(); }

@@ -7,15 +7,16 @@ using HashBoard.Kit;
 
 namespace HashBoard.Archivist;
 
-// HashBoard's side of Archivist (the downloader: its own Python program, run by HashBoard's torrent-mover-web
-// service). Archivist does the downloading, searching and VPN guarding itself; this module shows how it is doing,
+// HashBoard's side of Archivist (the downloader: its own Python program, run by HashBoard's "archivist" service). Archivist does the downloading, searching and VPN guarding itself; this module shows how it is doing,
 // sets it up (its service, its own Python for split tunnelling, Windscribe), and answers hb archivist.
 
 public static class ArchivistInfo
 {
+    public const string ServiceName = "archivist";
+
     public static readonly ModuleInfo Info = new("archivist", "Archivist",
         "The downloader: its status and downloads, the VPN guard (Windscribe), its search sources, and a setup that walks you through the VPN.",
-        new[] { "torrent-mover-web" }, Page: "archivist", PageTitle: "Archivist")
+        new[] { ServiceName }, Page: "archivist", PageTitle: "Archivist")
     {
         Glyph = "\uE896",
         Commands = "hb archivist status          Archivist's downloads and the VPN guard, in a few lines\n"
@@ -35,6 +36,9 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
     public ArchivistStatus? Status { get; private set; }
     public VpnState? Vpn { get; private set; }
     public List<SourceRow> Sources { get; private set; } = new();
+    public List<CategoryRow> Categories { get; private set; } = new();
+    /// <summary>Windscribe's locations for the picker: asked for when the page opens (Archivist keeps them a day).</summary>
+    public LocationList? Locations { get; private set; }
     public DateTime? LastAnswer { get; private set; }
     public event Action? Changed;
 
@@ -43,7 +47,7 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
     public bool Busy => Status?.Active > 0;
 
     /// <summary>HashBoard's service that runs Archivist (serve.py in a folder with app\manager.py), or null.</summary>
-    public ServiceView? Service => Board.Host.Services.All.FirstOrDefault(s => s.Module == "archivist" || s.Name.Equals("torrent-mover-web", StringComparison.OrdinalIgnoreCase))
+    public ServiceView? Service => Board.Host.Services.All.FirstOrDefault(s => s.Module == "archivist" || s.Name.Equals(ArchivistInfo.ServiceName, StringComparison.OrdinalIgnoreCase))
         ?? Board.Host.Services.All.FirstOrDefault(s => s.Command.Contains("serve.py") && File.Exists(Path.Combine(s.WorkingDir, "app", "manager.py")));
 
     /// <summary>Archivist's page on the phone: the tailnet address when Tailscale is on, else this PC only.</summary>
@@ -82,6 +86,8 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
                 Vpn = v != null ? ArchivistApi.ParseVpn(v) : null;
                 var src = await Client.GetAsync("/api/sources");
                 Sources = src != null ? ArchivistApi.ParseSources(src) : new();
+                var cats = await Client.GetAsync("/api/categories");
+                Categories = cats != null ? ArchivistApi.ParseCategories(cats) : new();
             }
             int held = (Status?.Held ?? 0) + (Vpn?.PausedByVpn ?? 0);
             if (held > 0 && _lastHeld == 0)
@@ -213,6 +219,14 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
             if (DateTime.Now >= until) return false;
             await Task.Delay(Board.Host.ScreenCheck ? 20 : 1000);
         }
+    }
+
+    /// <summary>Asks Archivist for Windscribe's locations (fresh: Archivist asks Windscribe again instead of its day-old copy).</summary>
+    public async Task LoadLocationsAsync(bool fresh = false)
+    {
+        var json = await Client.GetAsync("/api/vpn/locations" + (fresh ? "?fresh=1" : ""));
+        Locations = json != null ? ArchivistApi.ParseLocations(json) : null;
+        Changed?.Invoke();
     }
 
     public async Task<string?> PostAsync(string path, object body, string what)
