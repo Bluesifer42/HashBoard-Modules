@@ -57,7 +57,8 @@ try {
 finally {
     Remove-Item $marker -ErrorAction SilentlyContinue
     if (@(Get-Process HashBoard -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }).Count -eq 0) {
-        Start-Process $exe -ArgumentList '--restore'
+        & $hb __launch --restore | Out-Null      # on its own: whatever ran this script can't take HashBoard down later
+        if ($LASTEXITCODE -ne 0) { Start-Process $exe -ArgumentList '--restore' }
         Write-Host 'HashBoard restarted as it was (window or tray), with the new modules.' -ForegroundColor Green
     }
 }
