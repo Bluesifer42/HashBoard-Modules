@@ -4,32 +4,34 @@
   "publisher": "HashBoard",
   "about": "",
   "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2oGEfrBXXe\u002BrsoZFu2bFbWd/Zd05VzGRUpUAWpakQrfT/QQybA/EhSeM8iDqUBjX6ldCXizyiwoNoZX7SnX/1g==",
-  "updated": "2026-11-26T02:26:28.5257352+00:00",
+  "updated": "2026-11-30T15:35:31.8068407+00:00",
   "modules": [
     {
       "id": "archivist",
       "name": "Archivist",
-      "version": "0.3.1",
-      "kit": "1.0",
+      "version": "0.5.0",
+      "kit": "1.1",
       "publisher": "HashBoard",
-      "description": "HashBoard\u0027s side of Archivist, the downloader: what it\u0027s downloading, the VPN guard (searches and downloads only through Windscribe, held when it\u0027s off), its search sources, and a setup that walks you through Windscribe\u0027s sign-in and split tunnelling. Needs Archivist itself, run as a HashBoard service.",
+      "description": "HashBoard\u0027s side of Archivist, the downloader: what it\u0027s downloading, whether its downloads go through HashBoard\u0027s VPN (held while it isn\u0027t usable), its search sources and categories, and its setup. Needs Archivist itself, run as a HashBoard service.",
       "glyph": "\uE896",
       "private": false,
       "adds": [
-        "the Archivist page in the sidebar, with all of Archivist\u0027s settings (the VPN, search sources, categories)",
-        "Archivist setup (its service, its own Python, Windscribe)",
+        "the Archivist page in the sidebar, with Archivist\u0027s settings (downloads through the VPN, search sources, categories)",
+        "Archivist setup (its service, its own Python, HashBoard\u0027s VPN)",
         "hb archivist status, hb archivist vpn"
       ],
       "changes": [
+        "The VPN moved into HashBoard\u0027s own VPN page: it\u0027s on when something needs it, and only what needs it goes through it. Archivist\u0027s page keeps \u0022Downloads go through the VPN\u0022 and what\u0027s held for it, with a button to the VPN page. Needs Archivist 2.0 and HashBoard 0.18.",
+        "A tidy download list (Archivist 1.4): what\u0027s downloading, then what finished in the last few days (1, 3 or 7, or always; picked on the Archivist page), older ones folded into \u0022Finished earlier\u0022. Folded ones are hidden, not forgotten: a duplicate still shows every copy, each with its own Delete. The same list is on Archivist\u0027s phone page.",
         "Split tunnelling follows where downloads go: on the home connection, aria2 is left out; Jackett (when HashBoard runs it) is put in, since it asks the sites itself.",
         "Automatic VPN (Archivist 1.3): off until a search or download needs it, switched on for it, and off again a set time after the last one (5, 10, 30 or 60 min). A connection you make yourself is never switched off for you.",
         "Archivist\u0027s settings are on its HashBoard page now (its phone page is a dashboard): the VPN, search sources (add, test, switch on or off, remove) and categories (add, change, remove).",
         "The VPN location is picked from Windscribe\u0027s own list, nearest first, only places that allow P2P and your plan can use (no typing). Needs Archivist 1.2."
       ],
-      "file": "packages/archivist-0.3.1.zip",
-      "size": 95374,
-      "sha256": "7512ac0f42789b093f2bebf8b8674c896defff82bc85214856bbe7bbfa13d949",
-      "released": "2026-11-26T02:26:28.5257352+00:00"
+      "file": "packages/archivist-0.5.0.zip",
+      "size": 91635,
+      "sha256": "0b65c4bff48caf77fdf4fe57713ab27b96bf5fe7f72464d81cec6b84f9d57d94",
+      "released": "2026-11-30T15:35:31.8068407+00:00"
     },
     {
       "id": "discs",

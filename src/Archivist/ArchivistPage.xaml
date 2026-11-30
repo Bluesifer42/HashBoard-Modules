@@ -14,15 +14,12 @@
                 </StackPanel>
             </DockPanel>
 
-            <!-- the VPN guard -->
+            <!-- the VPN as Archivist sees it: the VPN itself is HashBoard's (its VPN page) -->
             <Border x:Name="VpnCard" Style="{StaticResource Card}" Margin="0,18,0,0" BorderThickness="1">
                 <StackPanel>
                     <DockPanel>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                            <Button x:Name="ConnectBtn" Style="{StaticResource BtnPrimary}" Content="Connect" Click="Connect_Click"/>
-                            <Button x:Name="DisconnectBtn" Style="{StaticResource BtnGhost}" Content="Disconnect" Margin="8,0,0,0" Click="Disconnect_Click"/>
-                            <Button x:Name="ProofBtn" Style="{StaticResource BtnBase}" Content="Check where traffic goes" Margin="8,0,0,0" Click="Proof_Click"/>
-                        </StackPanel>
+                        <Button x:Name="VpnPageBtn" DockPanel.Dock="Right" Style="{StaticResource BtnBase}" Content="VPN page" Click="VpnPage_Click"
+                                ToolTip="HashBoard's VPN page: where it connects, automatic on and off, Windscribe"/>
                         <TextBlock Style="{StaticResource H2}" Text="VPN" VerticalAlignment="Center"/>
                     </DockPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
@@ -30,7 +27,8 @@
                         <TextBlock x:Name="VpnTitle" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap"/>
                     </StackPanel>
                     <StackPanel x:Name="VpnLines" Margin="0,6,0,0"/>
-                    <TextBlock x:Name="VpnError" Style="{StaticResource Error}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
+                    <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,10,0,0"
+                               Text="Where it connects, automatic on/off and the Windscribe switch are on HashBoard's VPN page."/>
                 </StackPanel>
             </Border>
 
@@ -52,38 +50,12 @@
                 </StackPanel>
             </Border>
 
-            <!-- VPN settings: saved as they are changed -->
+            <!-- VPN settings: Archivist's one VPN setting, saved as it is changed -->
             <Border x:Name="SettingsCard" Style="{StaticResource Card}" Margin="0,14,0,0">
                 <StackPanel>
                     <TextBlock Style="{StaticResource H2}" Text="VPN SETTINGS"/>
-                    <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,6,0,0" Text="Saved as you change them. Archivist's phone page has no settings: they're all here."/>
-                    <TextBlock Style="{StaticResource Label}" Text="VPN"/>
-                    <WrapPanel x:Name="ProviderChips"/>
-                    <StackPanel x:Name="LocationSection">
-                        <DockPanel Margin="0,12,0,5">
-                            <Button x:Name="RefreshLocBtn" DockPanel.Dock="Right" Style="{StaticResource BtnGhost}" Content="Ask Windscribe again" Click="RefreshLoc_Click"/>
-                            <TextBlock Style="{StaticResource Label}" Margin="0" VerticalAlignment="Center" Text="LOCATION ARCHIVIST CONNECTS TO"/>
-                        </DockPanel>
-                        <WrapPanel x:Name="LocationChips"/>
-                        <TextBlock x:Name="LocationNote" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,2,0,0"/>
-                        <TextBlock Style="{StaticResource Label}" Margin="0,16,0,5" Text="WHEN THE VPN IS ON"/>
-                        <WrapPanel x:Name="AutoChips"/>
-                        <StackPanel x:Name="LingerSection">
-                            <TextBlock Style="{StaticResource Label}" Text="AFTER THE LAST SEARCH OR DOWNLOAD, IT STAYS ON FOR"/>
-                            <WrapPanel x:Name="LingerChips"/>
-                        </StackPanel>
-                    </StackPanel>
-                    <StackPanel x:Name="AdapterSection" Visibility="Collapsed">
-                        <TextBlock Style="{StaticResource Label}" Text="ITS NETWORK ADAPTER (part of its name, e.g. WireGuard)"/>
-                        <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="Save" Margin="8,0,0,0" Click="SaveAdapter_Click"/>
-                            <TextBox x:Name="AdapterBox"/>
-                        </DockPanel>
-                    </StackPanel>
-                    <CheckBox x:Name="DownloadsSwitch" Style="{StaticResource Switch}" Margin="0,16,0,0" Click="DownloadsSwitch_Click"
+                    <CheckBox x:Name="DownloadsSwitch" Style="{StaticResource Switch}" Margin="0,14,0,0" Click="DownloadsSwitch_Click"
                               Content="Downloads go through the VPN: while it's off they wait, and never use your home connection"/>
-                    <CheckBox x:Name="BindSwitch" Style="{StaticResource Switch}" Margin="0,10,0,0" Click="BindSwitch_Click"
-                              Content="Hard guard: tie the downloader to the VPN's network adapter (restarts the downloader; leave off until tried)"/>
                     <TextBlock x:Name="SettingsNote" Style="{StaticResource MutedText}" Margin="0,10,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
                     <TextBlock x:Name="SettingsError" Style="{StaticResource Error}" Visibility="Collapsed"/>
                 </StackPanel>

@@ -7,7 +7,7 @@ the official **module source** (`source/`): the signed list HashBoard's store re
 | Module | What it does |
 |---|---|
 | **Discs** | Rip your own DVDs and Blu-rays into Jellyfin with MakeMKV: the main film, named `Title (Year)`, one disc after another. |
-| **Archivist** | HashBoard's side of Archivist, the downloader: its downloads, its VPN guard (Windscribe), its search sources, and a setup for the VPN. |
+| **Archivist** | HashBoard's side of Archivist, the downloader: its downloads, whether they go through HashBoard's VPN (and what's held for it), its search sources and categories, and its setup. |
 
 ## How a module is built
 

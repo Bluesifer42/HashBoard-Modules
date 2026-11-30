@@ -6,7 +6,8 @@ namespace HashBoard.Archivist;
 
 /// <summary>
 /// The Archivist module's part of HashBoard's screen check: a pretend Archivist (made-up answers to its API), a
-/// stand-in service and a stand-in Python inside the test data folder. The real Archivist and Windscribe are never asked.
+/// stand-in service and a stand-in Python inside the test data folder. The real Archivist is never asked, and the VPN
+/// is never touched (HashBoard's own screen check has a pretend one).
 /// </summary>
 static class ArchivistScreenCheck
 {
@@ -29,36 +30,42 @@ static class ArchivistScreenCheck
         File.WriteAllText(python, "stands in for python.exe");
         Directory.CreateDirectory(Path.Combine(root, "torrent-mover", "app"));
         File.WriteAllText(Path.Combine(root, "torrent-mover", "app", "manager.py"), "# stand-in");
-        // aria2 by its scoop link and its real folder (Windscribe leaves out programs that aren't on the PC).
-        var aria2 = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "aria2", "current")).FullName, "aria2c.exe");
-        var aria2Real = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "aria2", "1.37.0-1")).FullName, "aria2c.exe");
-        File.WriteAllText(aria2, "stands in for aria2c.exe");
-        File.WriteAllText(aria2Real, "stands in for aria2c.exe");
         static string J(string path) => path.Replace("\\", "\\\\");
+        static RoutedEventArgs Click() => new(System.Windows.Controls.Primitives.ButtonBase.ClickEvent);
+        static string Btn(System.Windows.Controls.Button b) => b.Content as string ?? "";
 
-        bool connected = false, proofOk = false, firewallOn = true, downloading = true;
-        string chosenLoc = "Netherlands";         // typed in an older Archivist: not one of Windscribe's place names
-        bool auto = false, dlVpn = true;
-        int linger = 10;
+        // The pretend Archivist 2.0: the VPN is HashBoard's (Archivist passes on what HashBoard says); Archivist's own
+        // part is whether downloads go through it and what it holds while it isn't usable.
+        bool connected = false, automatic = false, hashboard = true, dlVpn = true, downloading = true;
+        int vpnGets = 0;
         var posts = new List<string>();
         var bodies = new List<string>();
+        var retired = new List<string>();          // asked of Archivist, but Archivist 2.0 no longer has it
         var sourceRows = new List<string> { """{"id":"archive","name":"Internet Archive","kind":"archive","enabled":true,"vpn":false,"builtin":true,"url":"archive.org","has_key":false,"key_hint":""}""" };
         var cats = new Dictionary<string, (string Dest, string Mode)>(StringComparer.OrdinalIgnoreCase) { ["movies"] = (Path.Combine(root, "Movies"), "movie") };
         string Cats() => "{\"categories\":[" + string.Join(",", cats.OrderBy(k => k.Key).Select(k =>
             $$"""{"name":"{{k.Key}}","dest":"{{J(k.Value.Dest)}}","mode":"{{k.Value.Mode}}"}""")) + "]}";
-        const string locations = """
-            {"locations":[
-              {"country":"US East","cc":"US","city":"New York","value":"New York","pro":false,"tz_hours":-5.0},
-              {"country":"Netherlands","cc":"NL","city":"Amsterdam","value":"Amsterdam","pro":false,"tz_hours":1.0},
-              {"country":"Romania","cc":"RO","city":"Bucharest","value":"Bucharest","pro":false,"tz_hours":2.0},
-              {"country":"Japan","cc":"JP","city":"Tokyo","value":"Tokyo","pro":true,"tz_hours":9.0}],
-             "problem":"","chosen":"","free_plan":true,"fetched_at":"2026-11-26T00:30:00"}
-            """;
         static string Field(string json, string name)
         {
             using var d = System.Text.Json.JsonDocument.Parse(json);
             return d.RootElement.TryGetProperty(name, out var v) ? v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() ?? "" : v.GetRawText() : "";
         }
+        static string Tf(bool b) => b ? "true" : "false";
+        // Two downloads wait while the VPN is off and HashBoard won't switch it on by itself (automatic off).
+        int Held() => hashboard && (connected || automatic) || !dlVpn ? 0 : 2;
+        string Problem() => !hashboard ? "HashBoard isn't answering." : connected || automatic ? "" : "The VPN is off.";
+        string Note() => automatic ? connected ? "On while programs are using it." : "Off until something needs it." : "Only when you connect it.";
+        string HeldList() => string.Join(",", Enumerable.Range(0, Held()).Select(i => $$"""
+            {"gid":"h{{i}}","name":"{{(i == 0 ? "Big Buck Bunny (2008)" : "Sintel (2010)")}}","since":"2026-11-30T10:0{{i}}:00"}
+            """));
+        string Vpn() => $$$"""
+            {"hashboard":{{{Tf(hashboard)}}},"provider":"windscribe","connected":{{{Tf(connected)}}},"connecting":false,"location":"{{{(connected ? "Amsterdam" : "")}}}",
+             "chosen_location":"Amsterdam","automatic":{{{Tf(automatic)}}},"proxy":"socks5h://127.0.0.1:9119","address":{{{(connected ? "\"10.112.4.9\"" : "null")}}},
+             "data_used":1342177280,"data_limit":10737418240,"data_left":9395240960,"proven":{{{(connected ? "true" : "null")}}},
+             "downloads_through_vpn":{{{Tf(dlVpn)}}},"holding_downloads":{{{Tf(dlVpn && !connected)}}},"paused_by_vpn":[{{{HeldList()}}}],
+             "bound_to":{{{(connected && dlVpn ? "\"10.112.4.9\"" : "null")}}},"problem":"{{{Problem()}}}","note":"{{{Note()}}}"}
+            """;
+
         // What has finished: two copies of one film (the better one lately, the older one folded away), one waiting for
         // its proper name (stays in sight however old), and one from before Archivist noted finish times.
         int keepDays = 3;
@@ -85,22 +92,11 @@ static class ArchivistScreenCheck
             {"gid":"{{f.Gid}}","display":"{{f.Name}}","name":"x","pill":"{{f.Pill}}","state":"moved","size":{{f.Size}},"path":"{{J(Path.Combine(root, "Movies", f.Name + " " + f.Pill))}}"}
             """)) + "]";
         string Status() => $$$"""
-            {"app":"Archivist","version":"1.1.0","jobs":{"active":{{{(downloading ? 1 : 0)}}},"queued":0,"done":57,"failed":0,"held_for_vpn":{{{(connected ? 0 : 2)}}},"total":60},
+            {"app":"Archivist","version":"2.0.0","jobs":{"active":{{{(downloading ? 1 : 0)}}},"queued":0,"done":57,"failed":0,"held_for_vpn":{{{Held()}}},"total":60},
              "downloading":[{"gid":"a1","name":"Night of the Living Dead (1968)","state":"active","progress":0.42,"speed":2400000,"eta_seconds":600,"size":1500000000}],
              "finished":[{{{Finished()}}}],"finished_days":{{{keepDays}}},
-             "vpn":{"provider":"windscribe","connected":{{{(connected ? "true" : "false")}}}}}
-            """;
-        string Vpn() => $$$"""
-            {"provider":"windscribe","installed":true,"app_running":true,"logged_in":true,"connected":{{{(connected ? "true" : "false")}}},"connecting":false,
-             "auto":{{{(auto ? "true" : "false")}}},"auto_connected":false,"linger_min":{{{linger}}},
-             "auto_note":"{{{(auto ? connected ? "Automatic: you connected it, so it stays on until you disconnect it." : "Automatic: off until a search or a download needs it." : "")}}}",
-             "location":"{{{(connected ? "Amsterdam" : "")}}}","chosen_location":"{{{chosenLoc}}}","adapter_name_setting":"","bind_guard":false,"adapter":{{{(connected ? "{\"name\":\"Windscribe\",\"ip\":\"10.1.2.3\",\"up\":true}" : "null")}}},
-             "firewall":"{{{(firewallOn ? "On" : "Off")}}}","data_used":"1.25 GB","data_limit":"10.00 GB","data_left":"8.75 GB","downloads_through_vpn":{{{(dlVpn ? "true" : "false")}}},
-             "protected":{"search":{{{(connected ? "true" : "false")}}},"downloads":{{{(connected ? "true" : "false")}}}},"holding_downloads":{{{(connected ? "false" : "true")}}},
-             "proof":{"at":"2026-11-25T19:00:00","ok":{{{(proofOk ? "true" : "false")}}},"archivist_route":{"ip":"x","loc":"{{{(proofOk ? "NL" : "GB")}}}"},"download_route":{"ip":"x","loc":"{{{(proofOk ? "NL" : "GB")}}}"},"home":{"ip":"y","loc":"GB"},
-                      "detail":"{{{(proofOk ? "Archivist and its downloads go through the VPN (NL); everything else stays home (GB)." : "The VPN isn't connected, so Archivist is on your home connection (GB).")}}}","current":true},
-             "paused_by_vpn":[],"problem":"{{{(connected || auto ? "" : "Windscribe isn't connected")}}}",
-             "programs":{"archivist":"{{{J(pyDir + "\\archivist-python.exe")}}}","aria2":"{{{J(aria2)}}}","aria2_real":"{{{J(aria2Real)}}}"}}
+             "vpn":{"hashboard":{{{Tf(hashboard)}}},"connected":{{{Tf(connected)}}},"location":"{{{(connected ? "Amsterdam" : "")}}}","downloads_through_vpn":{{{Tf(dlVpn)}}},
+                    "holding_downloads":{{{Tf(dlVpn && !connected)}}},"paused_by_vpn":{{{Held()}}},"problem":"{{{Problem()}}}","data_used":1342177280,"data_limit":10737418240}}
             """;
         m.Client.Fake = (call, body) =>
         {
@@ -108,18 +104,15 @@ static class ArchivistScreenCheck
             switch (call)
             {
                 case "GET /api/status": return Status();
-                case "GET /api/vpn": return Vpn();
+                case "GET /api/vpn": vpnGets++; return Vpn();
                 case "GET /api/sources": return "{\"sources\":[" + string.Join(",", sourceRows) + "]}";
                 case "GET /api/categories": return Cats();
-                case "GET /api/vpn/locations": case "GET /api/vpn/locations?fresh=1": return locations;
-                case "POST /api/vpn/connect": connected = true; return """{"ok":true}""";
-                case "POST /api/vpn/check": proofOk = connected; return """{"ok":true,"text":"checked"}""";
-                case "POST /api/vpn/firewall": firewallOn = false; return """{"ok":true}""";
                 case "POST /api/vpn/settings":
-                    if (Field(body, "location") is { Length: > 0 } loc) chosenLoc = loc;
-                    if (Field(body, "auto") is "true" or "false") auto = Field(body, "auto") == "true";
-                    if (int.TryParse(Field(body, "linger"), out var lg)) linger = lg;
-                    return """{"ok":true}""";
+                    using (var d = System.Text.Json.JsonDocument.Parse(body))
+                        foreach (var p in d.RootElement.EnumerateObject())
+                            if (p.Name == "downloads") dlVpn = p.Value.ValueKind == System.Text.Json.JsonValueKind.True;
+                            else retired.Add("the VPN setting " + p.Name);
+                    return $$$"""{"ok":true,"settings":{"downloads":{{{Tf(dlVpn)}}}}}""";
                 case "POST /api/sources/test": return """{"ok":true,"count":3,"ms":420}""";
                 case var dq when dq.StartsWith("GET /api/dupes?key="): return Copies(Uri.UnescapeDataString(dq["GET /api/dupes?key=".Length..]));
                 case "POST /api/delfile": gone.Add(Field(body, "gid")); return """{"ok":true,"freed":1100000000}""";
@@ -133,6 +126,10 @@ static class ArchivistScreenCheck
                 case "POST /api/categories" when Field(body, "action") == "save":
                     cats[Field(body, "name")] = (Field(body, "dest"), Field(body, "mode"));
                     return """{"ok":true}""";
+                // gone in Archivist 2.0 (the VPN is HashBoard's now): connect, disconnect, the route check, the firewall, locations
+                case var gone2 when gone2.StartsWith("GET /api/vpn/") || gone2 is "POST /api/vpn/connect" or "POST /api/vpn/disconnect" or "POST /api/vpn/check" or "POST /api/vpn/firewall":
+                    retired.Add(gone2);
+                    return """{"ok":false,"error":"not found"}""";
                 default: return """{"ok":true}""";
             }
         };
@@ -150,23 +147,32 @@ static class ArchivistScreenCheck
         c.Navigate("archivist"); c.Pump(Task.Delay(300));
         var page = (ArchivistPage)c.Page("archivist")!;
         page.Refresh(); c.Pump(Task.Delay(200));
-        c.Check("archivist page: its downloads, and the VPN guard holding downloads while the VPN is off",
-            page.DownloadsPanel.Children.Count == 1 && page.VpnTitle.Text.Contains("Not connected") && page.ConnectBtn.Visibility == Visibility.Visible
-            && page.StatusText.Text.Contains("2 waiting for the VPN"));
-        c.Check("archivist: holding downloads for the VPN is announced once (Home and the phone)", m.Status?.Held == 2);
+        string Lines() => string.Join(" | ", page.VpnLines.Children.OfType<System.Windows.Controls.TextBlock>().Select(t => t.Text));
+        c.Check("archivist page: its downloads, and the VPN card: off, 2 downloads waiting for it and why: " + Lines(),
+            page.DownloadsPanel.Children.Count == 1 && page.VpnTitle.Text == "Off" && page.VpnCard.BorderBrush == KitUi.Res("Warn")
+            && Lines().StartsWith("2 downloads are waiting for the VPN. The VPN is off.") && Lines().Contains("Automatic is off: it's on only when you connect it.")
+            && Lines().Contains("Used 1.3 GB of 10.0 GB this month") && page.StatusText.Text.Contains("2 waiting for the VPN"));
+        c.Check("archivist: holding downloads for the VPN is announced once (Home and the phone)", m.Status?.Held == 2 && m.Vpn?.Held.Count == 2);
         c.Check("archivist: while it downloads, the busy guard keeps the PC awake (the screen may sleep)", m.BusySigns(DateTime.Now).Single() is { NeedsScreen: false });
         c.Shot("43-archivist-held");
 
+        // Setup: the service, its own Python, and HashBoard's VPN (no Windscribe steps: the VPN page owns the VPN).
         var guide = (ArchivistGuide)((IModuleSetup)m).SetupGuides().Single();
         var refresh = guide.RefreshAsync(); c.Pump(refresh);
         var checks = guide.Checks();
-        var split = checks.FirstOrDefault(x => x.Title.StartsWith("Split tunnelling"));
-        c.Check("archivist setup: it asks for Archivist's own Python first; split tunnelling waits for it (no export button, no programs that would take python-neighbour along)",
-            checks.Any(x => x.Title.StartsWith("Archivist shares its Python with python-neighbour")) && split != null && split.State == CheckState.Warn
-            && split.Steps.Count == 5 && split.Steps.Any(s => s.Contains("own Python first")) && !split.Actions.Any(a => a.Label.Contains("export"))
-            && !split.Copies.Any(cp => cp.Value.Equals(python, StringComparison.OrdinalIgnoreCase)));
-        c.Check("archivist setup: Windscribe's firewall being on is pointed out (it can cut Tailscale), with a button for the owner",
-            checks.Any(x => x.Title.Contains("firewall is on") && x.Actions.Count == 1));
+        c.Check("archivist setup: its own Python first; HashBoard's VPN is checked with a button to its page; Archivist uses it; no split tunnelling, proof, firewall or location steps: "
+                + string.Join(" | ", checks.Select(x => x.Title)),
+            checks.Any(x => x.Title.StartsWith("Archivist shares its Python with python-neighbour"))
+            && checks.Any(x => x.Title.StartsWith("HashBoard's VPN") && x.Actions.Any(a => a.Label == "Open the VPN page"))
+            && checks.Any(x => x is { State: CheckState.Ok, Title: "Archivist uses HashBoard's VPN" }) && checks.Any(x => x.Title == "2 downloads waiting for the VPN")
+            && !checks.Any(x => x.Title.Contains("plit tunnelling") || x.Title.Contains("firewall") || x.Title.Contains("location") || x.Title.StartsWith("Windscribe") || x.Title.StartsWith("Proven")));
+        var noVpn = ArchivistGuide.VpnChosenCheck(new KitVpnStatus { Provider = "none" });
+        if (noVpn.Actions.FirstOrDefault() is { } openVpn) c.Pump(openVpn.Run(null!));
+        c.Pump(Task.Delay(200));
+        bool ShowingVpnPage() => c.Window.FindName("PageHost") is System.Windows.Controls.ContentControl host && c.Page("vpn") is { } vp && ReferenceEquals(host.Content, vp);
+        c.Check("archivist setup: with no VPN chosen in HashBoard it says so, and its fix opens HashBoard's VPN page",
+            noVpn is { State: CheckState.Warn, Title: "HashBoard has no VPN chosen" } && noVpn.Actions.Single() is { Label: "Open the VPN page", Primary: true } && ShowingVpnPage());
+        c.Navigate("archivist"); c.Pump(Task.Delay(200));
         var w = c.OpenSetupPretend(guide); c.Pump(Task.Delay(300));
         if (w.Content is FrameworkElement fe) c.ShotOf(fe, "44-archivist-setup");
         w.Close();
@@ -180,92 +186,28 @@ static class ArchivistScreenCheck
             own.Result == null && File.Exists(Path.Combine(pyDir, ArchivistModule.OwnPythonName))
             && Board.Host.Services.Find(ArchivistInfo.ServiceName)?.Command.Contains(ArchivistModule.OwnPythonName) == true);
 
-        // Split tunnelling through Windscribe's own Export and Import: a made-up export in its 2.16 shape.
-        var mine = guide.RefreshAsync(); c.Pump(mine);
-        split = guide.Checks().First(x => x.Title.StartsWith("Split tunnelling"));
-        var ownPython = Path.Combine(pyDir, ArchivistModule.OwnPythonName);
-        c.Check("archivist setup: with its own Python, split tunnelling offers \"Use the exported file\" and lists the three programs for doing it by hand",
-            split.Actions.FirstOrDefault()?.Label == "Use the exported file" && split.Actions[0].Primary
-            && split.Copies.Select(cp => cp.Value).SequenceEqual(new[] { ownPython, aria2, aria2Real }) && split.Steps[0].Contains("Advanced Options > App Preferences > Export"));
-        var export = Path.Combine(root, "windscribe-prefs.json");
-        const string exported = """
-            {
-                "engineSettings": { "isAllowLanTraffic": true },
-                "guiSettings": { "isLaunchOnStartup": true, "splitTunneling": { "settings": { "active": false, "mode": 0 }, "apps": [], "networkRoutes": [] } },
-                "persistentState": { "lastLocation": "NL" }
-            }
-            """;
-        File.WriteAllText(export, exported);
-        var prep = m.PrepareWindscribeAsync(null!, export); c.Pump(prep);
-        var copy = WindscribeSettings.OutputPath(export);
-        var copyText = File.Exists(copy) ? File.ReadAllText(copy) : "";
-        c.Check("archivist setup: the export is read and a copy written beside it, split tunnelling Inclusive with the three programs; the export is left as it was" + (prep.Result != null ? ": " + prep.Result : ""),
-            prep.Result == null && copyText.Contains("\"mode\": 1") && copyText.Contains(J(ownPython)) && copyText.Contains(J(aria2Real)) && copyText.Contains("\"isLaunchOnStartup\": true")
-            && File.ReadAllText(export) == exported && m.PreparedFile == copy);
-        var ready = guide.RefreshAsync(); c.Pump(ready);
-        split = guide.Checks().First(x => x.Title.StartsWith("Split tunnelling"));
-        c.Check("archivist setup: then it says it's ready to import, shows the file to pick in Windscribe, and the traffic check is the next button",
-            split.Title.Contains("ready to import") && split.Copies[0] is { Label: "File to import" } && split.Copies[0].Value == copy && split.Detail.Contains("aria2c.exe")
-            && split.Actions.Single(a => a.Label == "Check where traffic goes").Primary && split.Steps[0].Contains("Import") && split.Copies.Count == 1);
-        var w2 = c.OpenSetupPretend(guide); c.Pump(Task.Delay(300));
-        if (w2.Content is FrameworkElement fe2) c.ShotOf(fe2, "44b-archivist-split-import");
-        w2.Close();
-        var again = m.PrepareWindscribeAsync(null!, copy); c.Pump(again);
-        c.Check("archivist setup: picking the copy again updates that copy (no second copy of a copy)",
-            again.Result == null && m.PreparedFile == copy && Directory.GetFiles(root, "*.json").Length == 2);
-
-        page.ConnectBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-        for (int i = 0; i < 20 && !connected; i++) c.Pump(Task.Delay(100));
-        c.Pump(Task.Delay(300));
-        page.ProofBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-        for (int i = 0; i < 20 && !proofOk; i++) c.Pump(Task.Delay(100));
-        c.Pump(Task.Delay(300)); page.Refresh();
-        c.Check("archivist page: Connect asks Archivist to connect to the chosen location; the check then proves the route",
-            posts.Contains("/api/vpn/connect") && posts.Contains("/api/vpn/check") && page.VpnTitle.Text.Contains("Connected to Amsterdam"));
-        var after = guide.RefreshAsync(); c.Pump(after);
-        c.Check("archivist setup: with the route proven, split tunnelling shows as done",
-            guide.Checks().Any(x => x.State == CheckState.Ok && x.Title.StartsWith("Proven")));
-        c.Shot("45-archivist-connected");
-
-        // Settings live here now, not on Archivist's phone page: the VPN (location picked from Windscribe's list),
-        // search sources and categories.
+        // The card's button goes to HashBoard's VPN page.
         c.Navigate("archivist"); c.Pump(Task.Delay(200));
-        var loaded = m.LoadLocationsAsync(); c.Pump(loaded);
-        page.Refresh(); c.Pump(Task.Delay(200));
-        var chips = page.LocationChips.Children.OfType<System.Windows.Controls.RadioButton>().ToList();
-        string[] labels = chips.Select(x => x.Content as string ?? "").ToArray();
-        c.Check("archivist settings: the location is picked from Windscribe's list (only what the free plan can use, no typing); one typed before shows as such and stays picked: " + string.Join(" | ", labels),
-            labels.Length == 4 && labels[0].StartsWith("Netherlands (typed before") && chips[0].IsChecked == true && labels.Contains("Amsterdam · Netherlands")
-            && labels.Contains("New York · US East") && !labels.Any(l => l.Contains("Tokyo")) && page.LocationNote.Text.Contains("UK isn't listed")
-            && page.LocationSection.Visibility == Visibility.Visible && page.ProviderChips.Children.Count == 3);
-        chips.First(x => (string)x.Content == "Amsterdam · Netherlands").IsChecked = true;
-        for (int i = 0; i < 20 && chosenLoc != "Amsterdam"; i++) c.Pump(Task.Delay(50));
+        page.VpnPageBtn.RaiseEvent(Click()); c.Pump(Task.Delay(200));
+        c.Check("archivist page: the VPN card's \"VPN page\" button shows HashBoard's VPN page, and it's the card's only button",
+            ShowingVpnPage() && Descendants<System.Windows.Controls.Button>(page.VpnCard).Select(Btn).SequenceEqual(new[] { "VPN page" }));
+        c.Navigate("archivist"); c.Pump(Task.Delay(200));
+
+        // Archivist's one VPN setting: downloads through the VPN (switching it off asks first; the check skips the question).
+        var off = page.SaveDownloadsAsync(false); c.Pump(off); page.Refresh();
+        bool savedOff = off.Result && bodies.LastOrDefault() == """{"downloads":false}""" && !dlVpn && page.DownloadsSwitch.IsChecked == false
+            && page.SettingsNote.Text == "Saved. Downloads use your home connection while the VPN is off." && Lines().Contains("Downloads use your home connection")
+            && page.VpnTitle.Text == "Off" && !Lines().Contains("waiting for the VPN");
+        page.DownloadsSwitch.IsChecked = true;
+        page.DownloadsSwitch.RaiseEvent(Click());
+        for (int i = 0; i < 20 && !dlVpn; i++) c.Pump(Task.Delay(50));
         c.Pump(Task.Delay(200)); page.Refresh();
-        c.Check("archivist settings: picking Amsterdam saves it at once, and Connect goes there",
-            chosenLoc == "Amsterdam" && bodies.Last().Contains("\"location\":\"Amsterdam\"") && (string)page.ConnectBtn.Content == "Connect (Amsterdam)"
-            && page.SettingsNote.Text.StartsWith("Saved. Location: Amsterdam · Netherlands")
-            && page.LocationChips.Children.OfType<System.Windows.Controls.RadioButton>().Single(x => x.IsChecked == true).Content as string == "Amsterdam · Netherlands");
-        // Automatic: off until a search or download needs it.
-        c.Check("archivist settings: \"When the VPN is on\" offers Automatic or When I connect it; how long it stays on only shows for Automatic",
-            page.AutoChips.Children.Count == 2 && page.AutoChips.Children.OfType<System.Windows.Controls.RadioButton>().Last().IsChecked == true
-            && page.LingerSection.Visibility == Visibility.Collapsed);
-        page.AutoChips.Children.OfType<System.Windows.Controls.RadioButton>().First().IsChecked = true;
-        for (int i = 0; i < 20 && !auto; i++) c.Pump(Task.Delay(50));
-        c.Pump(Task.Delay(200)); page.Refresh();
-        page.LingerChips.Children.OfType<System.Windows.Controls.RadioButton>().First(x => (string)x.Content == "30 min").IsChecked = true;
-        for (int i = 0; i < 20 && linger != 30; i++) c.Pump(Task.Delay(50));
-        connected = false;
-        var resting = m.RefreshAsync(all: true); c.Pump(resting); page.Refresh();
-        c.Check("archivist settings: switched to Automatic (saved at once), 30 min after the last search or download; while it's off that's shown as normal, not a warning",
-            auto && linger == 30 && bodies.Any(b => b.Contains("\"auto\":true")) && page.LingerSection.Visibility == Visibility.Visible
-            && page.VpnTitle.Text.StartsWith("Off: Archivist switches it on") && page.VpnCard.BorderBrush == KitUi.Res("Border")
-            && page.SettingsNote.Text.Contains("stays on for 30 min"));
-        var restGuide = guide.RefreshAsync(); c.Pump(restGuide);
-        c.Check("archivist setup: with the VPN off between uses, the last proof still counts (split tunnelling shows as done)",
-            guide.Checks().Any(x => x.State == CheckState.Ok && x.Title.StartsWith("Proven")));
-        c.Shot("46-archivist-automatic");
-        connected = true;
-        var back = m.RefreshAsync(all: true); c.Pump(back); page.Refresh();
+        c.Check("archivist settings: \"Downloads go through the VPN\" is saved at once ({\"downloads\":false}, then true), and the card follows",
+            savedOff && dlVpn && bodies.Last() == """{"downloads":true}""" && page.DownloadsSwitch.IsChecked == true
+            && page.SettingsNote.Text == "Saved. Downloads wait for the VPN while it's off." && Lines().StartsWith("2 downloads are waiting"));
+        c.Check("archivist settings: that switch is all the VPN settings there are (no VPN, location, automatic, adapter or hard guard choices)",
+            Descendants<System.Windows.Controls.CheckBox>(page.SettingsCard).Count() == 1 && !Descendants<System.Windows.Controls.RadioButton>(page.SettingsCard).Any()
+            && !Descendants<System.Windows.Controls.TextBox>(page.SettingsCard).Any() && !Descendants<System.Windows.Controls.Button>(page.SettingsCard).Any());
 
         void ShotAt(FrameworkElement card, string name)
         {
@@ -274,13 +216,46 @@ static class ArchivistScreenCheck
             c.Shot(name);
         }
         ShotAt(page.SettingsCard, "46a-archivist-vpn-settings");
+        page.SettingsNote.Visibility = Visibility.Collapsed;
+        page.Scroller.ScrollToTop();
 
-        page.AddSourceBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        // On, then automatic and off between uses, then Archivist unable to reach HashBoard.
+        connected = true;
+        var on = m.RefreshAsync(all: true); c.Pump(on); page.Refresh(); c.Pump(Task.Delay(100));
+        c.Check("archivist page: with the VPN on, the card says where, and that downloads go through it (the downloader tied to it): " + Lines(),
+            page.VpnTitle.Text == "On, connected to Amsterdam" && page.VpnCard.BorderBrush == KitUi.Res("Accent")
+            && Lines().Contains("Downloads go through it: the downloader is tied to the VPN (10.112.4.9).") && !Lines().Contains("waiting"));
+        c.Shot("45-archivist-connected");
+        connected = false; automatic = true;
+        var rest = m.RefreshAsync(all: true); c.Pump(rest); page.Refresh(); c.Pump(Task.Delay(100));
+        c.Check("archivist page: automatic and off between uses is shown as normal, not a warning",
+            page.VpnTitle.Text == "Off until something needs it" && page.VpnCard.BorderBrush == KitUi.Res("Border") && page.VpnDot.Fill == KitUi.Res("Muted")
+            && !page.StatusText.Text.Contains("waiting for the VPN"));
+        c.Shot("46-archivist-automatic");
+        hashboard = false;
+        var lost = m.RefreshAsync(all: true); c.Pump(lost); page.Refresh();
+        c.Check("archivist page: when Archivist can't reach HashBoard's VPN, the card says so, and why",
+            page.VpnTitle.Text == "Archivist can't reach HashBoard's VPN" && Lines().StartsWith("2 downloads are waiting for the VPN. HashBoard isn't answering."));
+        hashboard = true; automatic = false;
+
+        // The VPN in short comes with every status (every few seconds); when it changes, the full state is asked for at
+        // once instead of waiting for every third time. (Pretend answers come back at once, so nothing else runs between.)
+        var back = m.RefreshAsync(all: true); c.Pump(back);
+        var fetched = new List<int>();
+        for (int i = 0; i < 3; i++) { int before = vpnGets; _ = m.RefreshAsync(); fetched.Add(vpnGets - before); }
+        if (fetched[0] == 1) _ = m.RefreshAsync();            // that one would be the every-third-time ask: let it pass
+        connected = true;
+        int beforeChange = vpnGets;
+        _ = m.RefreshAsync();
+        c.Check("archivist: the full VPN state is asked for every third time, and at once when the short one in the status changes: " + string.Join(",", fetched),
+            fetched.Sum() == 1 && vpnGets - beforeChange == 1 && m.Vpn?.Connected == true);
+        page.Refresh(); c.Pump(Task.Delay(100));
+
+        page.AddSourceBtn.RaiseEvent(Click());
         page.NewSrcName.Text = "My indexer";
         page.NewSrcUrl.Text = "https://indexer.example/api";
         page.NewSrcKey.Password = "made-up-key-9876";
-        page.NewSourcePanel.Children.OfType<System.Windows.Controls.StackPanel>().Last().Children.OfType<System.Windows.Controls.Button>().First()
-            .RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        page.NewSourcePanel.Children.OfType<System.Windows.Controls.StackPanel>().Last().Children.OfType<System.Windows.Controls.Button>().First().RaiseEvent(Click());
         for (int i = 0; i < 20 && sourceRows.Count < 2; i++) c.Pump(Task.Delay(50));
         c.Pump(Task.Delay(200)); page.Refresh();
         string added = bodies.LastOrDefault(b => b.Contains("\"action\":\"add\"")) ?? "";
@@ -289,8 +264,8 @@ static class ArchivistScreenCheck
             && page.SourcesPanel.Children.Count == 2 && page.NewSourcePanel.Visibility == Visibility.Collapsed && page.NewSrcKey.Password == ""
             && Descendants<System.Windows.Controls.TextBlock>(page.SourcesPanel).Any(t => t.Text.Contains("key ending 9876"))
             && !Descendants<System.Windows.Controls.TextBlock>(page.SourcesPanel).Any(t => t.Text.Contains("made-up-key")));
-        var testBtn = Descendants<System.Windows.Controls.Button>(page.SourcesPanel.Children[1]).First(b => (string)b.Content == "Test");
-        testBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        var testBtn = Descendants<System.Windows.Controls.Button>(page.SourcesPanel.Children[1]).First(b => Btn(b) == "Test");
+        testBtn.RaiseEvent(Click());
         c.Pump(Task.Delay(300));
         c.Check("archivist settings: Test asks the source and says how it answered",
             posts.Contains("/api/sources/test") && Descendants<System.Windows.Controls.TextBlock>(page.SourcesPanel.Children[1]).Any(t => t.Text == "It answered: 3 results in 0.4 s."));
@@ -299,21 +274,20 @@ static class ArchivistScreenCheck
         var anime = Path.Combine(root, "Anime");
         page.CatName.Text = "anime"; page.CatDest.Text = anime;
         page.CatModeChips.Children.OfType<System.Windows.Controls.RadioButton>().Last().IsChecked = true;
-        page.CatSaveBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        page.CatSaveBtn.RaiseEvent(Click());
         for (int i = 0; i < 20 && !cats.ContainsKey("anime"); i++) c.Pump(Task.Delay(50));
         c.Pump(Task.Delay(200)); page.Refresh();
         c.Check("archivist settings: a category is added with its folder and how its files are put away (shows: Show\\Season NN)",
             cats.TryGetValue("anime", out var an) && an == (anime, "tv") && page.CategoriesPanel.Children.Count == 2 && page.CatName.Text == "" && (string)page.CatSaveBtn.Content == "Add category");
-        Descendants<System.Windows.Controls.Button>(page.CategoriesPanel.Children[0]).First(b => (string)b.Content == "Change")
-            .RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Descendants<System.Windows.Controls.Button>(page.CategoriesPanel.Children[0]).First(b => Btn(b) == "Change").RaiseEvent(Click());
         bool editing = page.CatName.Text == "anime" && page.CatName.IsReadOnly && page.CatDest.Text == anime && (string)page.CatSaveBtn.Content == "Save category";
         page.CatModeChips.Children.OfType<System.Windows.Controls.RadioButton>().First().IsChecked = true;
-        page.CatSaveBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        page.CatSaveBtn.RaiseEvent(Click());
         for (int i = 0; i < 20 && cats["anime"].Mode != "flat"; i++) c.Pump(Task.Delay(50));
         c.Check("archivist settings: Change fills the form with that category (its name kept) and saves the change",
             editing && cats["anime"].Mode == "flat" && cats.Count == 2);
         page.CatName.Text = "x"; page.CatDest.Text = "relative\\folder";
-        page.CatSaveBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        page.CatSaveBtn.RaiseEvent(Click());
         c.Check("archivist settings: a folder that isn't a full path is refused before asking Archivist",
             page.CategoriesError.Visibility == Visibility.Visible && !cats.ContainsKey("x"));
         page.CatName.Text = page.CatDest.Text = "";
@@ -323,13 +297,11 @@ static class ArchivistScreenCheck
 
         // The download list: downloading, then what finished in the last 3 days (newest first), older ones folded into
         // "Finished earlier": hidden, not forgotten, so a duplicate still shows every copy, each with its own Delete.
-        static RoutedEventArgs Click() => new(System.Windows.Controls.Primitives.ButtonBase.ClickEvent);
         var listNow = m.RefreshAsync(all: true); c.Pump(listNow); page.Refresh(); c.Pump(Task.Delay(100));
         // the name line is built from runs (name, then its quality in grey), which leaves TextBlock.Text empty
         static string Head(UIElement row) => Descendants<System.Windows.Controls.TextBlock>(row).First() is var t && t.Inlines.Count > 0
             ? string.Concat(t.Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text)) : "";
         static string Meta(UIElement row) => string.Join(" | ", Descendants<System.Windows.Controls.TextBlock>(row).Skip(1).Select(t => t.Text));
-        static string Btn(System.Windows.Controls.Button b) => b.Content as string ?? "";
         var recentRows = page.FinishedPanel.Children.Cast<UIElement>().ToList();
         string? KeepPicked() => page.KeepChips.Children.OfType<System.Windows.Controls.RadioButton>().SingleOrDefault(x => x.IsChecked == true)?.Content as string;
         c.Check("archivist list: downloading first, then what finished in the last 3 days, newest first (one waiting for its proper name stays in sight); older ones fold into one line: "
@@ -381,24 +353,16 @@ static class ArchivistScreenCheck
         page.ListNote.Visibility = Visibility.Collapsed;
         page.Scroller.ScrollToTop();
 
-        // Downloads set to the home connection: split tunnelling is Archivist's own Python, plus Jackett when HashBoard
-        // runs it (it asks the sites itself), and aria2 stays out.
-        var jackettExe = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "jackett")).FullName, "JackettConsole.exe");
-        Board.Host.Services.Save(new ServiceSpec { Name = "jackett (test)", Group = "Media", Command = $"\"{jackettExe}\" --ListenPrivate --Port 9117" });
-        dlVpn = false;
-        var homeDl = m.RefreshAsync(all: true); c.Pump(homeDl);
-        var (progs, whyNot) = m.SplitPrograms();
-        c.Check("archivist setup: with downloads on the home connection, split tunnelling is Archivist's own Python and Jackett, without aria2: " + string.Join(" | ", progs.Select(Path.GetFileName)),
-            whyNot == null && progs.Count == 2 && progs[0].EndsWith(ArchivistModule.OwnPythonName) && progs[1].Equals(jackettExe, StringComparison.OrdinalIgnoreCase));
-        dlVpn = true;
-        var dlBack = m.RefreshAsync(all: true); c.Pump(dlBack);
-        var (progs2, _) = m.SplitPrograms();
-        c.Check("archivist setup: with downloads through the VPN, aria2 (both paths) is in it too", progs2.Count == 4 && progs2.Contains(aria2) && progs2.Contains(aria2Real));
-
+        var quiet = m.RefreshAsync(all: true); c.Pump(quiet);
         var status = c.Hb(new[] { "archivist", "status" });
         var vpn = c.Hb(new[] { "archivist", "vpn" });
-        c.Check("archivist: hb archivist status and vpn say how it's doing: " + status.Text.Split('\n')[0],
-            status.Code == 0 && status.Text.Contains("0 downloading") && vpn.Code == 0 && vpn.Text.Contains("searches and downloads protected"));
+        c.Check("archivist: hb archivist status and vpn say how it's doing, the VPN as Archivist sees it: " + status.Text.Split('\n')[0] + " / " + vpn.Text.Split('\n')[0],
+            status.Code == 0 && status.Text.Contains("0 downloading") && status.Text.Contains("VPN: on, connected to Amsterdam; downloads go through it")
+            && vpn.Code == 0 && vpn.Text.Contains("HashBoard's VPN: Windscribe") && vpn.Text.Contains("Downloads through the VPN: yes (the downloader is tied to 10.112.4.9)")
+            && vpn.Text.Contains("socks5h://127.0.0.1:9119") && vpn.Text.Contains("HashBoard's VPN page"));
+        c.Check("archivist: nothing asks Archivist for what it no longer has (connect, disconnect, the route check, the firewall, locations, VPN settings other than downloads)"
+                + (retired.Count > 0 ? ": " + string.Join(", ", retired) : ""),
+            retired.Count == 0);
         m.Client.Fake = null;
     }
 }

@@ -6,15 +6,22 @@ using HashBoard.Kit;
 
 namespace HashBoard.Archivist;
 
+/// <summary>One line on the VPN card. Warn: something needs a look (shown in the warning colour).</summary>
+public sealed record CardLine(string Text, bool Warn = false);
+
+/// <summary>What the VPN card says. Dot and Border are colour names (Accent, Warn, Danger, Muted, Border).</summary>
+public sealed record VpnView(string Title, string Dot, string Border, IReadOnlyList<CardLine> Lines);
+
 /// <summary>
-/// Archivist in HashBoard: how it's doing, the VPN guard, and all of its settings (the VPN, search sources, categories).
-/// Archivist's own page on the phone is a dashboard without settings.
+/// Archivist in HashBoard: how it's doing, the VPN as Archivist sees it, and its settings (whether downloads go through
+/// the VPN, search sources, categories). The VPN itself is HashBoard's: its VPN page. Archivist's own page on the phone
+/// is a dashboard without settings.
 /// </summary>
 public partial class ArchivistPage : UserControl, IModulePage
 {
     readonly ArchivistModule _m;
     string _sig = "", _setSig = "", _srcSig = "", _catSig = "", _listSig = "";
-    bool _busy, _showEarlier;
+    bool _showEarlier;
     /// <summary>Duplicate groups opened on the page, by key: their copies, or null while Archivist is asked.</summary>
     readonly Dictionary<string, List<DupeRow>?> _dupes = new();
     string _newKind = "torznab", _catMode = "flat";
@@ -30,7 +37,6 @@ public partial class ArchivistPage : UserControl, IModulePage
             if (!IsVisible) return;
             _sig = _setSig = _srcSig = _catSig = _listSig = "";
             await _m.RefreshAsync(all: true);
-            await _m.LoadLocationsAsync();
         };
         KitUi.FillChips(NewSrcKindChips, new (string, object?)[] { ("Torznab", "torznab"), ("Torrent RSS feed", "rss") }, _newKind, k => _newKind = (string)k!);
         FillModeChips();
@@ -48,7 +54,7 @@ public partial class ArchivistPage : UserControl, IModulePage
 
         var st = _m.Status;
         var v = _m.Vpn;
-        var sig = $"{st}|{v}|{_busy}";
+        var sig = $"{st}|{v?.Sig()}";
         if (sig == _sig) return;
         _sig = sig;
 
@@ -58,45 +64,61 @@ public partial class ArchivistPage : UserControl, IModulePage
               + " · on your phone at " + _m.PageUrl;
         SetupBtn.Style = KitUi.Style(_m.SetupGuides().First() is { CheckedAt.Ticks: > 0 } g && g.NeedsAttention ? "BtnPrimary" : "BtnBase");
 
-        // VPN
+        // VPN: what Archivist says of HashBoard's VPN, and what it holds for it
+        var card = VpnCardView(v);
+        VpnDot.Fill = KitUi.Res(card.Dot);
+        VpnCard.BorderBrush = KitUi.Res(card.Border);
+        VpnTitle.Text = card.Title;
         VpnLines.Children.Clear();
-        if (v == null)
-        {
-            VpnDot.Fill = KitUi.Res("Muted");
-            VpnTitle.Text = "Not known: Archivist isn't answering";
-            ConnectBtn.Visibility = DisconnectBtn.Visibility = ProofBtn.Visibility = Visibility.Collapsed;
-        }
-        else
-        {
-            bool safe = v.ProtectedDownloads && v.ProtectedSearch;
-            bool restingAuto = v.Auto && !v.Connected && !v.Connecting && v.Problem.Length == 0;    // off, and that's normal
-            VpnDot.Fill = KitUi.Res(v.Provider == "none" || restingAuto ? "Muted" : safe ? "Accent" : v.Holding ? "Warn" : "Danger");
-            VpnCard.BorderBrush = KitUi.Res(v.Provider == "none" || restingAuto ? "Border" : safe ? "Accent" : "Warn");
-            VpnTitle.Text = v.Provider == "none" ? "Archivist uses no VPN"
-                : v.Connected ? $"Connected to {(v.Location.Length > 0 ? v.Location : "the VPN")}" + (safe ? ": searches and downloads go through it" : "")
-                : v.Connecting ? "Connecting..."
-                : restingAuto ? "Off: Archivist switches it on when a search or download needs it"
-                : "Not connected" + (v.Holding ? ": downloads wait for it" : "");
-            void Line(string text, string brush = "") => VpnLines.Children.Add(brush.Length > 0
-                ? new TextBlock { Text = text, Foreground = KitUi.Res(brush), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) }
-                : KitUi.Muted(text, 3));
-            if (v.Problem.Length > 0) Line(v.Problem, "Warn");
-            if (v.AutoNote.Length > 0 && !restingAuto) Line(v.AutoNote);
-            if (v.Provider == "windscribe") Line($"Windscribe: {(v.Installed ? v.AppRunning ? "open" : "closed" : "not installed")}" + (v.LoggedIn == true ? ", signed in" : v.LoggedIn == false ? ", NOT signed in" : "")
-                + (v.ChosenLocation.Length > 0 ? $" · location {v.ChosenLocation}" : " · no location chosen yet") + (v.Firewall != null ? $" · firewall {v.Firewall}" : ""));
-            if (v.DataLimit.Length > 0) Line($"Used {v.DataUsed} of {v.DataLimit} this month" + (v.DataLeft.Length > 0 ? $" ({v.DataLeft} left)" : ""));
-            Line($"Searches through the VPN: {(v.ProtectedSearch ? "yes" : v.Auto ? "it's switched on for them" : "not now")} · downloads: {(v.DownloadsThroughVpn ? v.ProtectedDownloads ? "through the VPN" : v.Auto ? "it's switched on for them" : "held until it's on" : "on the home connection (switched off below)")}");
-            if (v.PausedByVpn > 0) Line($"{v.PausedByVpn} download(s) paused by the guard; they carry on when the VPN is back.");
-            if (v.Proof is { } p) Line($"Last check {(p.At is DateTime at ? at.ToString("ddd HH:mm") : "")}: " + (p.Ok ? "proven" : "not proven") + " · " + p.Detail, p.Ok && (p.Current || !v.Connected) ? "" : "Warn");
-            bool ws = v.Provider == "windscribe" && v.Installed;
-            ConnectBtn.Visibility = ws && !v.Connected && !v.Connecting ? Visibility.Visible : Visibility.Collapsed;
-            DisconnectBtn.Visibility = ws && (v.Connected || v.Connecting) ? Visibility.Visible : Visibility.Collapsed;
-            ProofBtn.Visibility = v.Provider != "none" ? Visibility.Visible : Visibility.Collapsed;
-            ConnectBtn.IsEnabled = DisconnectBtn.IsEnabled = ProofBtn.IsEnabled = !_busy;
-            ConnectBtn.Content = v.ChosenLocation.Length > 0 ? $"Connect ({v.ChosenLocation})" : "Connect";
-        }
-
+        foreach (var line in card.Lines)
+            VpnLines.Children.Add(line.Warn
+                ? new TextBlock { Text = line.Text, Foreground = KitUi.Res("Warn"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) }
+                : KitUi.Muted(line.Text, 3));
     }
+
+    // ------------------------------------------------------------------ the VPN card
+
+    /// <summary>
+    /// What the VPN card says: whether the VPN is on and where (HashBoard's, as Archivist passes it on), whether
+    /// downloads go through it, and how many Archivist holds for it, and why.
+    /// </summary>
+    public static VpnView VpnCardView(VpnState? v)
+    {
+        if (v == null) return new("Not known: Archivist isn't answering", "Muted", "Border", Array.Empty<CardLine>());
+        var lines = new List<CardLine>();
+        bool none = v.Provider == "none";
+        bool drives = v.HashBoard == true && v.Provider == "windscribe";     // HashBoard switches Windscribe on and off; another VPN is its own app's
+        int held = v.Held.Count;
+        string where = v.Location.Length > 0 ? v.Location : v.ChosenLocation;
+        bool resting = drives && !v.Connected && !v.Connecting && v.Automatic && v.Problem.Length == 0 && held == 0;
+        string title, dot;
+        if (v.HashBoard == null) { title = "This Archivist doesn't use HashBoard's VPN"; dot = "Warn"; }
+        else if (v.HashBoard == false) { title = "Archivist can't reach HashBoard's VPN"; dot = "Danger"; }
+        else if (none) { title = "No VPN is chosen on HashBoard's VPN page"; dot = v.DownloadsThroughVpn ? "Warn" : "Muted"; }
+        else if (v.Connected) { title = "On" + (v.Location.Length > 0 ? $", connected to {v.Location}" : ""); dot = "Accent"; }
+        else if (v.Connecting) { title = "Connecting" + (where.Length > 0 ? $" to {where}" : "") + "..."; dot = "Warn"; }
+        else if (resting) { title = "Off until something needs it"; dot = "Muted"; }
+        else { title = "Off"; dot = held > 0 || v.Problem.Length > 0 ? "Warn" : "Muted"; }
+
+        if (v.HashBoard == null)
+            lines.Add(new("It needs Archivist 2.0 or later. Until it's updated, it uses its own VPN settings, which HashBoard no longer shows.", true));
+        if (held > 0)
+            lines.Add(new($"{held} download{(held == 1 ? " is" : "s are")} waiting for the VPN. " + (v.Problem.Length > 0 ? v.Problem
+                : drives && v.Automatic ? "HashBoard is switching it on for them." : "They start once it's on."), true));
+        else if (v.Problem.Length > 0) lines.Add(new(v.Problem, true));
+        lines.Add(new(!v.DownloadsThroughVpn ? "Downloads use your home connection: \"Downloads go through the VPN\" is off, under VPN settings below."
+            : v.Connected ? "Downloads go through it" + (v.BoundTo != null ? $": the downloader is tied to the VPN ({v.BoundTo})." : ".")
+            : "Downloads go through the VPN: while it's off they wait, and never use your home connection."));
+        // On and off: HashBoard's own words while it's automatic ("On while programs are using it."), unless the title says it already
+        if (drives && !v.Automatic)
+            lines.Add(new(v.Connected ? "Automatic is off, so it stays on until you disconnect it." : "Automatic is off: it's on only when you connect it."));
+        else if (drives && v.Note.Length > 0 && !title.Equals(v.Note.TrimEnd('.'), StringComparison.OrdinalIgnoreCase)) lines.Add(new(v.Note));
+        if (v.DataLimit.Length > 0) lines.Add(new($"Used {v.DataUsed} of {v.DataLimit} this month" + (v.DataLeft.Length > 0 ? $" ({v.DataLeft} left)." : ".")));
+        string border = dot is "Warn" or "Danger" ? "Warn" : v.Connected && v.HashBoard == true ? "Accent" : "Border";
+        return new(title, dot, border, lines);
+    }
+
+    void VpnPage_Click(object sender, RoutedEventArgs e) => Board.Host.ShowPage("vpn");
 
     // ------------------------------------------------------------------ the download list
 
@@ -267,65 +289,16 @@ public partial class ArchivistPage : UserControl, IModulePage
         RefreshList();
     }
 
-    // ------------------------------------------------------------------ VPN settings
-
-    /// <summary>"Amsterdam · Netherlands", "New York · US East", "Hong Kong".</summary>
-    public static string LocationLabel(LocationRow r) => r.Country.Length == 0 || r.Country.Equals(r.City, StringComparison.OrdinalIgnoreCase) ? r.City : $"{r.City} · {r.Country}";
+    // ------------------------------------------------------------------ VPN settings: Archivist's one, downloads through the VPN
 
     void RefreshSettings()
     {
         var v = _m.Vpn;
-        var locs = _m.Locations;
-        var sig = $"{v?.Provider}|{v?.ChosenLocation}|{v?.AdapterSetting}|{v?.DownloadsThroughVpn}|{v?.BindGuard}|{v?.Auto}|{v?.LingerMin}|{locs?.FetchedAt}|{locs?.Problem}|{locs?.Rows.Count}|{locs?.FreePlan}";
+        var sig = $"{v == null}|{v?.DownloadsThroughVpn}";
         if (sig == _setSig) return;
         _setSig = sig;
-
-        ProviderChips.IsEnabled = LocationChips.IsEnabled = DownloadsSwitch.IsEnabled = BindSwitch.IsEnabled = v != null;
-        KitUi.FillChips(ProviderChips, new (string, object?)[] { ("Windscribe (its app)", "windscribe"), ("Another VPN (by its network adapter)", "adapter"), ("None", "none") },
-            v?.Provider, p => _ = SaveVpnAsync(new { provider = (string)p! }, "VPN: " + p switch { "windscribe" => "Windscribe.", "adapter" => "another VPN, found by its network adapter.", _ => "none. Archivist searches and downloads on your home connection." }));
-        LocationSection.Visibility = v?.Provider == "windscribe" ? Visibility.Visible : Visibility.Collapsed;
-        AdapterSection.Visibility = v?.Provider == "adapter" ? Visibility.Visible : Visibility.Collapsed;
-        if (!AdapterBox.IsKeyboardFocusWithin) AdapterBox.Text = v?.AdapterSetting ?? "";
+        DownloadsSwitch.IsEnabled = v != null;
         DownloadsSwitch.IsChecked = v?.DownloadsThroughVpn == true;
-        BindSwitch.IsChecked = v?.BindGuard == true;
-
-        // The location: picked from Windscribe's own list, nearest first, never typed.
-        string chosen = v?.ChosenLocation ?? "";
-        var usable = locs?.Usable(TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalHours) ?? new List<LocationRow>();
-        var match = usable.FirstOrDefault(r => r.Value.Equals(chosen, StringComparison.OrdinalIgnoreCase));
-        var items = usable.Select(r => (LocationLabel(r), (object?)r.Value)).ToList();
-        if (chosen.Length > 0 && match == null) items.Insert(0, ($"{chosen} (typed before; not in Windscribe's list)", chosen));
-        KitUi.FillChips(LocationChips, items, match?.Value ?? (chosen.Length > 0 ? chosen : null), loc =>
-        {
-            var row = usable.FirstOrDefault(r => r.Value == (string)loc!);
-            _ = SaveVpnAsync(new { location = (string)loc! }, $"Location: {(row != null ? LocationLabel(row) : loc)}. Archivist's Connect goes there from now on"
-                + (_m.Vpn?.Connected == true ? "; the VPN stays where it is until it next connects." : "."));
-        });
-        LocationNote.Text = locs == null ? (v == null ? "" : "Asking Archivist for Windscribe's locations...")
-            : (locs.Problem.Length > 0 ? locs.Problem + " " : "")
-              + (usable.Count == 0 ? "" : $"Nearest first. Only places that allow P2P{(locs.FreePlan ? " and your free plan can use" : "")}. The UK isn't listed: getting past its blocks is what the VPN is for.");
-
-        // Automatic: off until a search or a download needs it, then off again once nothing does.
-        AutoChips.IsEnabled = LingerChips.IsEnabled = v != null;
-        KitUi.FillChips(AutoChips, new (string, object?)[] { ("Automatic: only while a search or download needs it", true), ("When I connect it", false) },
-            v?.Auto, a => _ = SaveVpnAsync(new { auto = (bool)a! }, (bool)a!
-                ? "Automatic: Archivist switches the VPN on for a search or a download, and off again once nothing needs it."
-                : "The VPN is on when you connect it, and stays on until you disconnect it."));
-        LingerSection.Visibility = v?.Auto == true ? Visibility.Visible : Visibility.Collapsed;
-        var lingers = new[] { 5, 10, 30, 60 };
-        int linger = v?.LingerMin ?? 10;
-        var lingerItems = lingers.Select(n => ($"{n} min", (object?)n)).ToList();
-        if (!lingers.Contains(linger)) lingerItems.Add(($"{linger} min", linger));
-        KitUi.FillChips(LingerChips, lingerItems, linger, n => _ = SaveVpnAsync(new { linger = (int)n! }, $"After the last search or download, the VPN stays on for {n} min."));
-    }
-
-    async Task SaveVpnAsync(object body, string done)
-    {
-        SettingsError.Visibility = SettingsNote.Visibility = Visibility.Collapsed;
-        var err = await _m.PostAsync("/api/vpn/settings", body, "saving the VPN settings");
-        if (err != null) { SettingsError.Text = err; SettingsError.Visibility = Visibility.Visible; _setSig = ""; RefreshSettings(); return; }
-        SettingsNote.Text = "Saved. " + done;
-        SettingsNote.Visibility = Visibility.Visible;
     }
 
     async void DownloadsSwitch_Click(object sender, RoutedEventArgs e)
@@ -333,24 +306,22 @@ public partial class ArchivistPage : UserControl, IModulePage
         bool on = DownloadsSwitch.IsChecked == true;
         if (!on && !KitUi.Confirm("Let downloads use your home connection?\n\nWhile the VPN is off, Archivist would download over your own connection instead of waiting for it."))
         { DownloadsSwitch.IsChecked = true; return; }
-        await SaveVpnAsync(new { downloads = on }, on ? "Downloads wait for the VPN while it's off." : "Downloads use your home connection while the VPN is off.");
+        await SaveDownloadsAsync(on);
     }
 
-    async void BindSwitch_Click(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// Saves whether downloads go through the VPN (after the question, when it's switched off; the screen check calls it
+    /// without the question). True when Archivist took it.
+    /// </summary>
+    internal async Task<bool> SaveDownloadsAsync(bool on)
     {
-        bool on = BindSwitch.IsChecked == true;
-        await SaveVpnAsync(new { bind_guard = on }, on ? "The downloader is tied to the VPN's adapter (it restarts to do that)." : "The downloader isn't tied to an adapter.");
-    }
-
-    async void SaveAdapter_Click(object sender, RoutedEventArgs e) =>
-        await SaveVpnAsync(new { adapter = AdapterBox.Text.Trim() }, $"Archivist looks for a network adapter named like \"{AdapterBox.Text.Trim()}\".");
-
-    async void RefreshLoc_Click(object sender, RoutedEventArgs e)
-    {
-        RefreshLocBtn.IsEnabled = false;
-        LocationNote.Text = "Asking Windscribe for its locations...";
-        try { await _m.LoadLocationsAsync(fresh: true); }
-        finally { RefreshLocBtn.IsEnabled = true; _setSig = ""; RefreshSettings(); }
+        SettingsError.Visibility = SettingsNote.Visibility = Visibility.Collapsed;
+        var err = await _m.PostAsync("/api/vpn/settings", new { downloads = on }, "saving whether downloads go through the VPN");
+        _setSig = ""; RefreshSettings();          // the switch shows what Archivist has, whatever happened
+        if (err != null) { SettingsError.Text = err; SettingsError.Visibility = Visibility.Visible; return false; }
+        SettingsNote.Text = "Saved. " + (on ? "Downloads wait for the VPN while it's off." : "Downloads use your home connection while the VPN is off.");
+        SettingsNote.Visibility = Visibility.Visible;
+        return true;
     }
 
     // ------------------------------------------------------------------ search sources
@@ -538,39 +509,6 @@ public partial class ArchivistPage : UserControl, IModulePage
         CategoriesError.Text = err; CategoriesError.Visibility = Visibility.Visible;
         return false;
     }
-
-    // ------------------------------------------------------------------ the VPN guard's buttons
-
-    async Task Do(Func<Task<string?>> act)
-    {
-        _busy = true; _sig = ""; Refresh();
-        string? err;
-        try { err = await act(); } catch (Exception ex) { err = ex.Message; }
-        _busy = false; _sig = "";
-        VpnError.Text = err ?? "";
-        VpnError.Visibility = err == null ? Visibility.Collapsed : Visibility.Visible;
-        Refresh();
-    }
-
-    async void Connect_Click(object sender, RoutedEventArgs e)
-    {
-        var where = _m.Vpn?.ChosenLocation ?? "";
-        if (where.Length == 0) { VpnError.Text = "Choose a location first, under VPN settings below."; VpnError.Visibility = Visibility.Visible; return; }
-        await Do(async () =>
-        {
-            var err = await _m.PostAsync("/api/vpn/connect", new { location = where }, "connecting");
-            if (err == null) { await Task.Delay(Board.Host.ScreenCheck ? 10 : 6000); await _m.RefreshAsync(all: true); }
-            return err;
-        });
-    }
-
-    async void Disconnect_Click(object sender, RoutedEventArgs e)
-    {
-        if (!KitUi.Confirm("Disconnect the VPN?\n\nArchivist holds its searches and downloads until it's on again; nothing goes over your home connection.")) return;
-        await Do(() => _m.PostAsync("/api/vpn/disconnect", new { }, "disconnecting"));
-    }
-
-    async void Proof_Click(object sender, RoutedEventArgs e) => await Do(() => _m.PostAsync("/api/vpn/check", new { }, "the traffic check"));
 
     void Open_Click(object sender, RoutedEventArgs e) => KitUi.Open(_m.PageUrl);
     void Setup_Click(object sender, RoutedEventArgs e) => Board.Host.OpenSetup("archivist");

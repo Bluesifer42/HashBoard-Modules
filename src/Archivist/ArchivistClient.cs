@@ -20,37 +20,42 @@ public sealed record FinishedRow(string Gid, string Name, string Pill, string Ca
 /// <summary>One copy in a duplicate group, best quality first. Path: its library folder (null: not found, or not filed yet).</summary>
 public sealed record DupeRow(string Gid, string Name, string Pill, string State, long Size, string? Path);
 
+/// <summary>Vpn: the VPN in short, as Archivist's status gives it (null from an Archivist before 2.0).</summary>
 public sealed record ArchivistStatus(string Version, int Active, int Queued, int Done, int Failed, int Held, int Total, IReadOnlyList<Download> Downloading,
-    IReadOnlyList<FinishedRow> Finished, int FinishedDays)
+    IReadOnlyList<FinishedRow> Finished, int FinishedDays, VpnBrief? Vpn = null)
 {
     /// <summary>What the page shows of the lists, for noticing a change (a record's ToString doesn't look inside a list).</summary>
     public string ListSig => FinishedDays + "#" + string.Join(";", Downloading.Select(d => $"{d.Name}|{d.Progress:0.000}|{d.Speed}|{d.EtaSeconds}|{d.State}"))
         + "#" + string.Join(";", Finished.Select(f => $"{f.Gid}|{f.Name}|{f.Recent}|{f.Renaming}|{f.Dupe}"));
 }
 
-public sealed record Route(string Ip, string Loc);
+/// <summary>
+/// The VPN in short, in Archivist's status (asked every few seconds). HashBoard: whether Archivist reached HashBoard's
+/// VPN. Paused: how many downloads Archivist holds for the VPN.
+/// </summary>
+public sealed record VpnBrief(bool HashBoard, bool Connected, string Location, bool DownloadsThroughVpn, bool Holding, int Paused, string Problem,
+    string DataUsed, string DataLimit);
 
-public sealed record VpnProof(DateTime? At, bool Ok, Route? Archivist, Route? Downloads, Route? Home, string Detail, bool Current);
+/// <summary>A download Archivist holds until the VPN is usable. Since: when it was held (null: not known).</summary>
+public sealed record HeldDownload(string Gid, string Name, DateTime? Since);
 
+/// <summary>
+/// The VPN as Archivist sees it. The VPN itself is HashBoard's (its VPN page): Archivist only passes on what HashBoard
+/// says (HashBoard null: an Archivist from before 2.0, which doesn't ask HashBoard). Archivist's own part is whether
+/// downloads go through the VPN, what it holds while the VPN isn't usable, and what its downloader is tied to (BoundTo).
+/// </summary>
 public sealed record VpnState(
-    string Provider, bool Installed, bool AppRunning, bool? LoggedIn, bool Connected, bool Connecting, string Location, string ChosenLocation,
-    string? AdapterName, string? Firewall, string DataUsed, string DataLimit, string DataLeft, bool DownloadsThroughVpn,
-    bool ProtectedSearch, bool ProtectedDownloads, bool Holding, VpnProof? Proof, int PausedByVpn, string Problem,
-    string ProgramArchivist, string ProgramAria2, string ProgramAria2Real, string AdapterSetting = "", bool BindGuard = false,
-    bool Auto = false, bool AutoConnected = false, string AutoNote = "", int LingerMin = 10);
+    bool? HashBoard, string Provider, bool Connected, bool Connecting, string Location, string ChosenLocation, bool Automatic,
+    string Proxy, string? Address, string DataUsed, string DataLimit, string DataLeft, bool? Proven,
+    bool DownloadsThroughVpn, bool Holding, IReadOnlyList<HeldDownload> Held, string? BoundTo, string Problem, string Note)
+{
+    /// <summary>What the page shows, for noticing a change (a record's ToString doesn't look inside a list). A method, not a
+    /// property: ToString writes out every property, so a property calling it would never finish.</summary>
+    public string Sig() => this + "#" + string.Join(";", Held.Select(h => h.Gid + "|" + h.Name));
+}
 
 /// <summary>A search source; the API key itself never leaves Archivist (only whether there is one, and its last 4).</summary>
 public sealed record SourceRow(string Id, string Name, string Kind, bool Enabled, bool Vpn, bool Builtin, string Url = "", bool HasKey = false, string KeyHint = "");
-
-/// <summary>A Windscribe city: Value is what Archivist asks Windscribe to connect to. Pro = needs Windscribe Pro.</summary>
-public sealed record LocationRow(string Country, string Cc, string City, string Value, bool Pro, double? TzHours);
-
-public sealed record LocationList(IReadOnlyList<LocationRow> Rows, string Problem, string Chosen, bool FreePlan, DateTime? FetchedAt)
-{
-    /// <summary>The cities the plan can use, nearest first (by hours from UTC), then in Windscribe's own order.</summary>
-    public List<LocationRow> Usable(double localHours) => Rows.Select((r, i) => (r, i)).Where(x => !FreePlan || !x.r.Pro)
-        .OrderBy(x => x.r.TzHours is double h ? Math.Abs(h - localHours) : 99).ThenBy(x => x.i).Select(x => x.r).ToList();
-}
 
 /// <summary>Where a category's finished downloads go. Mode: flat (as it is), movie (Title (Year)\), tv (Show\Season NN\).</summary>
 public sealed record CategoryRow(string Name, string Dest, string Mode);
@@ -90,9 +95,15 @@ public static class ArchivistApi
                     O(f, "finished_at").ValueKind == JsonValueKind.Number ? DateTimeOffset.FromUnixTimeSeconds(L(f, "finished_at")).LocalDateTime : null,
                     B(f, "recent"), B(f, "renaming"), B(f, "dupe"), S(f, "dkey"))).ToList()
                 : new List<FinishedRow>();
+            var v = O(r, "vpn");
+            var brief = v.ValueKind == JsonValueKind.Object
+                ? new VpnBrief(B(v, "hashboard"), B(v, "connected"), S(v, "location"), B(v, "downloads_through_vpn"), B(v, "holding_downloads"),
+                    O(v, "paused_by_vpn").ValueKind == JsonValueKind.Array ? O(v, "paused_by_vpn").GetArrayLength() : (int)L(v, "paused_by_vpn"),
+                    S(v, "problem"), Amount(v, "data_used"), Amount(v, "data_limit"))
+                : null;
             return new ArchivistStatus(S(r, "version"), (int)L(jobs, "active"), (int)L(jobs, "queued"), (int)L(jobs, "done"), (int)L(jobs, "failed"),
                 (int)L(jobs, "held_for_vpn"), (int)L(jobs, "total"), list, finished,
-                O(r, "finished_days").ValueKind == JsonValueKind.Number ? (int)L(r, "finished_days") : 3);
+                O(r, "finished_days").ValueKind == JsonValueKind.Number ? (int)L(r, "finished_days") : 3, brief);
         }
         catch (JsonException) { return null; }
     }
@@ -112,7 +123,16 @@ public static class ArchivistApi
         catch (JsonException) { return new(); }
     }
 
-    static Route? ParseRoute(JsonElement e) => e.ValueKind == JsonValueKind.Object ? new Route(S(e, "ip"), S(e, "loc")) : null;
+    /// <summary>A time Archivist gives as seconds since 1970 (a number) or as text ("2026-11-30T10:00:00").</summary>
+    static DateTime? When(JsonElement e, string name)
+    {
+        var v = O(e, name);
+        if (v.ValueKind == JsonValueKind.Number) return DateTimeOffset.FromUnixTimeSeconds((long)v.GetDouble()).LocalDateTime;
+        return v.ValueKind == JsonValueKind.String && DateTime.TryParse(v.GetString(), System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeLocal, out var t) ? t : null;
+    }
+
+    static string? Text(JsonElement e, string name) => S(e, name) is { Length: > 0 } s ? s : null;
 
     public static VpnState? ParseVpn(string json)
     {
@@ -120,20 +140,13 @@ public static class ArchivistApi
         {
             using var doc = JsonDocument.Parse(json);
             var r = doc.RootElement;
-            var proof = O(r, "proof");
-            DateTime? at = DateTime.TryParse(S(proof, "at"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var t) ? t : null;
             var paused = O(r, "paused_by_vpn");
-            var programs = O(r, "programs");
-            var prot = O(r, "protected");
-            return new VpnState(S(r, "provider"), B(r, "installed"), B(r, "app_running"), NB(r, "logged_in"), B(r, "connected"), B(r, "connecting"),
-                S(r, "location"), S(r, "chosen_location"), O(r, "adapter") is { ValueKind: JsonValueKind.Object } a ? S(a, "name") : null,
-                O(r, "firewall").ValueKind == JsonValueKind.Null || O(r, "firewall").ValueKind == JsonValueKind.Undefined ? null : S(r, "firewall"),
-                Amount(r, "data_used"), Amount(r, "data_limit"), Amount(r, "data_left"), B(r, "downloads_through_vpn"),
-                B(prot, "search"), B(prot, "downloads"), B(r, "holding_downloads"),
-                proof.ValueKind == JsonValueKind.Object ? new VpnProof(at, B(proof, "ok"), ParseRoute(O(proof, "archivist_route")), ParseRoute(O(proof, "download_route")), ParseRoute(O(proof, "home")), S(proof, "detail"), B(proof, "current")) : null,
-                paused.ValueKind == JsonValueKind.Array ? paused.GetArrayLength() : (int)L(r, "paused_by_vpn"), S(r, "problem"),
-                S(programs, "archivist"), S(programs, "aria2"), S(programs, "aria2_real"), S(r, "adapter_name_setting"), B(r, "bind_guard"),
-                B(r, "auto"), B(r, "auto_connected"), S(r, "auto_note"), O(r, "linger_min").ValueKind == JsonValueKind.Number ? (int)L(r, "linger_min") : 10);
+            var held = paused.ValueKind == JsonValueKind.Array
+                ? paused.EnumerateArray().Select(h => new HeldDownload(S(h, "gid"), S(h, "name"), When(h, "since"))).ToList()
+                : Enumerable.Range(0, (int)Math.Max(0, L(r, "paused_by_vpn"))).Select(_ => new HeldDownload("", "", null)).ToList();
+            return new VpnState(NB(r, "hashboard"), S(r, "provider"), B(r, "connected"), B(r, "connecting"), S(r, "location"), S(r, "chosen_location"),
+                B(r, "automatic"), S(r, "proxy"), Text(r, "address"), Amount(r, "data_used"), Amount(r, "data_limit"), Amount(r, "data_left"), NB(r, "proven"),
+                B(r, "downloads_through_vpn"), B(r, "holding_downloads"), held, Text(r, "bound_to"), S(r, "problem"), S(r, "note"));
         }
         catch (JsonException) { return null; }
     }
@@ -150,23 +163,6 @@ public static class ArchivistApi
                 : new();
         }
         catch (JsonException) { return new(); }
-    }
-
-    public static LocationList? ParseLocations(string json)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(json);
-            var r = doc.RootElement;
-            var arr = O(r, "locations");
-            var rows = arr.ValueKind == JsonValueKind.Array
-                ? arr.EnumerateArray().Where(x => S(x, "value").Length > 0).Select(x => new LocationRow(S(x, "country"), S(x, "cc"), S(x, "city"), S(x, "value"), B(x, "pro"),
-                    O(x, "tz_hours").ValueKind == JsonValueKind.Number ? D(x, "tz_hours") : null)).ToList()
-                : new List<LocationRow>();
-            DateTime? at = DateTime.TryParse(S(r, "fetched_at"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var t) ? t : null;
-            return new LocationList(rows, S(r, "problem"), S(r, "chosen"), B(r, "free_plan"), at);
-        }
-        catch (JsonException) { return null; }
     }
 
     public static List<CategoryRow> ParseCategories(string json)

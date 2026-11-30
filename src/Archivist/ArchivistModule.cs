@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO;
 using System.Text.RegularExpressions;
 using System.Windows.Controls;
@@ -7,20 +6,20 @@ using HashBoard.Kit;
 
 namespace HashBoard.Archivist;
 
-// HashBoard's side of Archivist (the downloader: its own Python program, run by HashBoard's "archivist" service). Archivist does the downloading, searching and VPN guarding itself; this module shows how it is doing,
-// sets it up (its service, its own Python for split tunnelling, Windscribe), and answers hb archivist.
+// HashBoard's side of Archivist (the downloader: its own Python program, run by HashBoard's "archivist" service). Archivist does the downloading and searching itself, through HashBoard's VPN
+// (the VPN page owns the VPN); this module shows how it is doing, sets it up (its service, its own Python), and answers hb archivist.
 
 public static class ArchivistInfo
 {
     public const string ServiceName = "archivist";
 
     public static readonly ModuleInfo Info = new("archivist", "Archivist",
-        "The downloader: its status and downloads, the VPN guard (Windscribe), its search sources, and a setup that walks you through the VPN.",
+        "The downloader: its status and downloads, whether its downloads go through HashBoard's VPN and what it holds for it, its search sources and categories, and its setup.",
         new[] { ServiceName }, Page: "archivist", PageTitle: "Archivist")
     {
         Glyph = "\uE896",
-        Commands = "hb archivist status          Archivist's downloads and the VPN guard, in a few lines\n"
-                 + "hb archivist vpn             the VPN in detail: connected, where to, what's protected, the last proof",
+        Commands = "hb archivist status          Archivist's downloads and the VPN, in a few lines\n"
+                 + "hb archivist vpn             the VPN as Archivist sees it: on or off and where, whether downloads go through it, what it holds",
     };
 }
 
@@ -37,8 +36,6 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
     public VpnState? Vpn { get; private set; }
     public List<SourceRow> Sources { get; private set; } = new();
     public List<CategoryRow> Categories { get; private set; } = new();
-    /// <summary>Windscribe's locations for the picker: asked for when the page opens (Archivist keeps them a day).</summary>
-    public LocationList? Locations { get; private set; }
     public DateTime? LastAnswer { get; private set; }
     public event Action? Changed;
 
@@ -63,9 +60,9 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
     }
 
     /// <summary>
-    /// Asks Archivist how it is (its status every time; the VPN and sources every third time, or when asked). A full
-    /// ask that comes while the timer's is still out waits for it and then asks again, so a setup check never shows
-    /// what Archivist said before a change.
+    /// Asks Archivist how it is (its status every time; the VPN and sources every third time, or when asked; the VPN
+    /// also as soon as the short version in the status says it changed). A full ask that comes while the timer's is
+    /// still out waits for it and then asks again, so a setup check never shows what Archivist said before a change.
     /// </summary>
     public async Task RefreshAsync(bool all = false)
     {
@@ -80,25 +77,37 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
             var s = await Client.GetAsync("/api/status");
             Status = s != null ? ArchivistApi.ParseStatus(s) : null;
             if (Status != null) LastAnswer = DateTime.Now;
-            if (all || ++_tick % 3 == 0 || Status == null)
+            bool every = all || ++_tick % 3 == 0 || Status == null;
+            if (every || Moved(Status?.Vpn, Vpn))
             {
                 var v = await Client.GetAsync("/api/vpn");
                 Vpn = v != null ? ArchivistApi.ParseVpn(v) : null;
+            }
+            if (every)
+            {
                 var src = await Client.GetAsync("/api/sources");
                 Sources = src != null ? ArchivistApi.ParseSources(src) : new();
                 var cats = await Client.GetAsync("/api/categories");
                 Categories = cats != null ? ArchivistApi.ParseCategories(cats) : new();
             }
-            int held = (Status?.Held ?? 0) + (Vpn?.PausedByVpn ?? 0);
-            // Automatic switches the VPN on for them in a moment: that's no news (unless it can't, which Problem says).
-            if (held > 0 && _lastHeld == 0 && Vpn is not { Auto: true, Problem: "" })
+            // The downloads Archivist holds for the VPN: its jobs count them and its VPN part lists them (the same ones).
+            int held = Math.Max(Status?.Held ?? 0, Status?.Vpn?.Paused ?? Vpn?.Held.Count ?? 0);
+            var problem = Status?.Vpn?.Problem ?? Vpn?.Problem ?? "";
+            // HashBoard switches an automatic VPN on for them in a moment: that's no news (unless it can't, which the problem says).
+            bool switching = Vpn is { HashBoard: true, Automatic: true, Provider: "windscribe" } && problem.Length == 0;
+            if (held > 0 && _lastHeld == 0 && !switching)
                 Board.Host.Notify("archivist", $"Archivist is holding {held} download{(held == 1 ? "" : "s")} for the VPN",
-                    (Vpn?.Problem is { Length: > 0 } p ? p + ". " : "") + "Connect the VPN on the Archivist page, or let one go without it.");
+                    (problem.Length > 0 ? problem.TrimEnd('.') + ". " : "") + "Switch the VPN on from HashBoard's VPN page, or let one go without it on Archivist's own page.");
             _lastHeld = held;
         }
         finally { _asking = false; }
         Changed?.Invoke();
     }
+
+    /// <summary>Whether the VPN in short (from the status) differs from the last full answer, so it's worth asking again now.</summary>
+    static bool Moved(VpnBrief? brief, VpnState? full) => brief != null && full != null
+        && (brief.Connected != full.Connected || brief.Holding != full.Holding || brief.Paused != full.Held.Count || brief.Problem != full.Problem
+            || brief.DownloadsThroughVpn != full.DownloadsThroughVpn || brief.HashBoard != (full.HashBoard == true));
 
     public IEnumerable<ModuleBusySign> BusySigns(DateTime now)
     {
@@ -115,7 +124,7 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
         {
             case "": case "status": return new(true, StatusText());
             case "vpn": return new(true, VpnText());
-            default: return new(false, "Use: hb archivist status | hb archivist vpn   (connecting the VPN and downloads are on the Archivist page)");
+            default: return new(false, "Use: hb archivist status | hb archivist vpn   (the VPN itself is HashBoard's: hb vpn, or its VPN page)");
         }
     }
 
@@ -132,26 +141,35 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
     public string VpnLine()
     {
         if (Vpn is not { } v) return "not known (Archivist isn't answering)";
-        if (v.Provider == "none") return "off: Archivist doesn't use a VPN" + (v.DownloadsThroughVpn ? "" : "");
-        var where = v.Connected ? $"connected to {(v.Location.Length > 0 ? v.Location : "a location")}" : v.Connecting ? "connecting" : "not connected";
-        var guard = v.ProtectedDownloads && v.ProtectedSearch ? "searches and downloads protected"
-            : v.Holding ? "downloads held until it's on" : "not protecting anything";
-        return $"{where}; {guard}" + (v.DataLimit.Length > 0 ? $"; {v.DataUsed} of {v.DataLimit} used" : "") + (v.Problem.Length > 0 ? $" ({v.Problem})" : "");
+        if (v.HashBoard == null) return "this Archivist doesn't use HashBoard's VPN (it needs Archivist 2.0)";
+        var problem = v.Problem.Length > 0 ? $" ({v.Problem.TrimEnd('.')})" : "";
+        if (v.HashBoard == false) return "Archivist can't reach HashBoard's VPN" + problem;
+        var now = v.Provider == "none" ? "no VPN chosen in HashBoard" : v.Connected ? "on" + (v.Location.Length > 0 ? ", connected to " + v.Location : "") : v.Connecting ? "connecting" : "off";
+        var downloads = !v.DownloadsThroughVpn ? "downloads use the home connection"
+            : v.Held.Count > 0 ? $"{v.Held.Count} download{(v.Held.Count == 1 ? "" : "s")} waiting for it" : "downloads go through it";
+        return $"{now}; {downloads}" + (v.DataLimit.Length > 0 ? $"; {v.DataUsed} of {v.DataLimit} used" : "") + problem;
     }
 
     public string VpnText()
     {
         if (Vpn is not { } v) return "Archivist isn't answering, so the VPN state isn't known.";
-        var lines = new List<string>
+        var lines = new List<string> { "Now: " + VpnLine() };
+        if (v.HashBoard == true)
         {
-            $"Provider: {v.Provider}" + (v.Provider == "windscribe" ? $" ({(v.Installed ? "installed" : "not installed")}, app {(v.AppRunning ? "open" : "closed")}, {(v.LoggedIn == true ? "signed in" : v.LoggedIn == false ? "NOT signed in" : "sign-in not known")})" : ""),
-            "Now: " + VpnLine(),
-            $"Searches through the VPN: {(v.ProtectedSearch ? "yes" : "no")}; downloads through the VPN: {(v.DownloadsThroughVpn ? (v.ProtectedDownloads ? "yes" : "wanted, so they are held") : "no (switched off)")}",
-        };
-        if (v.ChosenLocation.Length > 0) lines.Add("Chosen location: " + v.ChosenLocation);
-        if (v.Firewall != null) lines.Add("Windscribe's firewall: " + v.Firewall);
-        if (v.PausedByVpn > 0) lines.Add($"{v.PausedByVpn} download(s) paused by the guard");
-        if (v.Proof is { } p) lines.Add($"Last proof{(p.At is DateTime at ? $" ({at:HH:mm})" : "")}: {(p.Ok ? "OK" : "not proven")} - {p.Detail}");
+            lines.Add("HashBoard's VPN: " + (v.Provider switch { "windscribe" => "Windscribe", "adapter" => "another VPN (HashBoard watches its adapter)", "none" => "none chosen", var p => p })
+                + (v.Provider == "windscribe" ? $"; automatic {(v.Automatic ? "on" : "off")}" + (v.ChosenLocation.Length > 0 ? $"; location {v.ChosenLocation}" : "; no location chosen") : "")
+                + (v.Note.Length > 0 ? $" ({v.Note.TrimEnd('.')})" : ""));
+            if (v.Proxy.Length > 0) lines.Add($"The VPN route Archivist uses (HashBoard's): {v.Proxy}" + (v.Address != null ? $"; the VPN's address on this PC: {v.Address}" : ""));
+            if (v.Proven != null) lines.Add("HashBoard's last check of the route: " + (v.Proven == true ? "it goes through the VPN" : "it was NOT going through the VPN"));
+        }
+        lines.Add("Downloads through the VPN: " + (v.DownloadsThroughVpn ? "yes" + (v.BoundTo != null ? $" (the downloader is tied to {v.BoundTo})" : v.Holding ? " (held while it isn't usable)" : "")
+            : "no (switched off on the Archivist page)"));
+        if (v.Held.Count > 0)
+        {
+            lines.Add($"Waiting for the VPN ({v.Held.Count}):");
+            foreach (var h in v.Held.Take(10)) lines.Add($"  {(h.Name.Length > 0 ? h.Name : h.Gid)}" + (h.Since is DateTime at ? $"  since {at:ddd HH:mm}" : ""));
+        }
+        lines.Add("Where it connects, automatic on/off and Windscribe: HashBoard's VPN page (or hb vpn).");
         return string.Join("\n", lines);
     }
 
@@ -176,9 +194,9 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
     }
 
     /// <summary>
-    /// Gives Archivist its own copy of Python (archivist-python.exe beside python.exe), so Windscribe's split tunnelling
-    /// can send Archivist alone through the VPN without dragging the OF hub along. Restarts Archivist's service, so
-    /// only while nothing is downloading. Null, or why not.
+    /// Gives Archivist its own copy of Python (archivist-python.exe beside python.exe), so it can be told apart from
+    /// other Python programs on this PC (HashBoard's VPN page names what uses the VPN by its program). Restarts
+    /// Archivist's service, so only while nothing is downloading. Null, or why not.
     /// </summary>
     public async Task<string?> GiveOwnPythonAsync()
     {
@@ -193,7 +211,7 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return $"Couldn't copy Python: {ex.Message}"; }
         var newCommand = svc.Command.Contains('"' + exe + '"') ? svc.Command.Replace('"' + exe + '"', '"' + copy + '"') : svc.Command.Replace(exe, '"' + copy + '"');
         if (Board.Host.Services.Save(new ServiceSpec { Name = svc.Name, Command = newCommand }) is string err) return err;
-        Board.Host.Log("archivist: its service now runs its own copy of Python (for split tunnelling)");
+        Board.Host.Log("archivist: its service now runs its own copy of Python");
         if (svc.Up && await Board.Host.Services.Restart(svc.Name) is string rerr) return "The copy is set, but the restart said: " + rerr;
         return await WaitForAnswerAsync() ? null : "The copy is set and Archivist restarted, but it hasn't answered yet. Its log is on the Services page.";
     }
@@ -222,14 +240,6 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
         }
     }
 
-    /// <summary>Asks Archivist for Windscribe's locations (fresh: Archivist asks Windscribe again instead of its day-old copy).</summary>
-    public async Task LoadLocationsAsync(bool fresh = false)
-    {
-        var json = await Client.GetAsync("/api/vpn/locations" + (fresh ? "?fresh=1" : ""));
-        Locations = json != null ? ArchivistApi.ParseLocations(json) : null;
-        Changed?.Invoke();
-    }
-
     public async Task<string?> PostAsync(string path, object body, string what)
     {
         var answer = await Client.PostAsync(path, body);
@@ -243,91 +253,6 @@ public sealed class ArchivistModule : IHashBoardModule, IModuleSetup, IModuleBus
         }
         catch (System.Text.Json.JsonException) { }
         return null;
-    }
-
-    /// <summary>Opens the Windscribe app (signing in, split tunnelling and its settings are done there, by the owner).</summary>
-    public static string? OpenWindscribe()
-    {
-        var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Windscribe", "Windscribe.exe");
-        if (!File.Exists(exe)) return "Windscribe isn't installed.";
-        if (Board.Host.ScreenCheck) return null;
-        try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true }); return null; }
-        catch (Exception ex) { return ex.Message; }
-    }
-
-    // ------------------------------------------------------------------ Windscribe's split tunnelling, through its own Export and Import
-
-    /// <summary>The copy of Windscribe's preferences HashBoard last prepared (to import in Windscribe), and what it changed.</summary>
-    public string? PreparedFile { get; private set; }
-    public string PreparedSummary { get; private set; } = "";
-
-    /// <summary>
-    /// The programs Windscribe should send through the VPN: Archivist's own Python and aria2 (by its scoop link and
-    /// its real folder, as Windows may report either). Empty, and why, when that isn't known yet.
-    /// </summary>
-    public (List<string> Programs, string? Why) SplitPrograms()
-    {
-        var (exe, own, _) = Python();
-        if (exe == null) return (new(), "HashBoard doesn't run Archivist with a Python it can see.");
-        if (!own) return (new(), "Give Archivist its own Python first (the step above), so only Archivist goes through the VPN.");
-        var list = new List<string> { exe };
-        void Add(string p) { if (p.Length > 0 && !list.Contains(p, StringComparer.OrdinalIgnoreCase)) list.Add(p); }
-        // aria2 (the downloader) only when downloads go through the VPN; set to the home connection, it stays out.
-        if (Vpn?.DownloadsThroughVpn != false)
-        {
-            Add(Vpn?.ProgramAria2 ?? "");
-            Add(Vpn?.ProgramAria2Real ?? "");
-            if (list.Count == 1) return (new(), "Archivist hasn't said where aria2 (its downloader) is yet. Press Check again in a moment.");
-        }
-        foreach (var p in JackettPrograms()) Add(p);     // Jackett asks the sites itself, so it rides the VPN too
-        return (list, null);
-    }
-
-    /// <summary>Jackett's program when HashBoard runs it, by its path and (scoop's "current" being a link) its real path.</summary>
-    public static List<string> JackettPrograms()
-    {
-        var list = new List<string>();
-        foreach (var s in Board.Host.Services.All)
-        {
-            var m = System.Text.RegularExpressions.Regex.Match(s.Command, "\"?([^\"]*?JackettConsole\\.exe)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            if (!m.Success) continue;
-            var exe = m.Groups[1].Value.Trim();
-            list.Add(exe);
-            try
-            {
-                if (Path.GetDirectoryName(exe) is { Length: > 0 } dir && new DirectoryInfo(dir).ResolveLinkTarget(true) is { } real)
-                    list.Add(Path.Combine(real.FullName, Path.GetFileName(exe)));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        }
-        return list;
-    }
-
-    /// <summary>
-    /// The owner picks the preferences he exported from Windscribe; HashBoard writes a copy beside it with split
-    /// tunnelling on (Inclusive) and only Archivist's programs switched on, and copies its path for Windscribe's Import.
-    /// The export itself is never changed: importing it again is the way back. Null, or why not.
-    /// </summary>
-    public Task<string?> PrepareWindscribeAsync(SetupContext ctx, string? pick = null)
-    {
-        var (programs, why) = SplitPrograms();
-        if (why != null) return Task.FromResult<string?>(why);
-        var path = pick ?? ctx.PickFile("The preferences you exported from Windscribe", "Windscribe preferences (*.json)|*.json");
-        if (path == null) return Task.FromResult<string?>(null);
-        string text;
-        try { text = File.ReadAllText(path); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Task.FromResult<string?>("Couldn't read it: " + ex.Message); }
-        var (json, change, error) = WindscribeSettings.Prepare(text, programs);
-        if (error != null) return Task.FromResult<string?>(error);
-        // Picking a copy HashBoard made earlier updates that copy; an export is never written over.
-        var outPath = Path.GetFileName(path).EndsWith(WindscribeSettings.Suffix, StringComparison.OrdinalIgnoreCase) ? path : WindscribeSettings.OutputPath(path);
-        try { File.WriteAllText(outPath, json); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Task.FromResult<string?>("Couldn't write the copy: " + ex.Message); }
-        PreparedFile = outPath;
-        PreparedSummary = change!.Summary();
-        if (!Board.Host.ScreenCheck) KitUi.Copy(outPath);
-        Board.Host.Log("archivist: wrote a copy of Windscribe's preferences with split tunnelling for Archivist, for the owner to import");
-        return Task.FromResult<string?>(null);
     }
 
     public void ScreenCheck(ModuleCheck check) => ArchivistScreenCheck.Run(check, this);

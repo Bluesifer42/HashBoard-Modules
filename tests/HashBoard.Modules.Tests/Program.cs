@@ -77,48 +77,72 @@ Check("archivist: when a download finished is said plainly",
     ArchivistPage.When(new DateTime(2026, 11, 26, 9, 5, 0), whenNow) == "today 09:05" && ArchivistPage.When(new DateTime(2026, 11, 25, 23, 0, 0), whenNow) == "yesterday 23:00"
     && ArchivistPage.When(new DateTime(2026, 11, 22, 18, 40, 0), whenNow) == "Sunday 18:40" && ArchivistPage.When(new DateTime(2026, 11, 12, 8, 0, 0), whenNow) == "12 Nov"
     && ArchivistPage.When(new DateTime(2025, 3, 3, 8, 0, 0), whenNow) == "3 Mar 2025" && ArchivistPage.KeepText(0) == "Always" && ArchivistPage.KeepText(1) == "1 day");
+// The VPN as Archivist (2.0) sees it: HashBoard's VPN passed on, plus Archivist's own part (downloads, what's held).
 var vpn = ArchivistApi.ParseVpn("""
-    {"provider":"windscribe","installed":true,"app_running":true,"logged_in":null,"connected":false,"location":"","chosen_location":"Netherlands",
-     "adapter":null,"firewall":null,"data_used":1342177280,"data_limit":"10.00 GB","downloads_through_vpn":true,"protected":{"search":false,"downloads":false},
-     "holding_downloads":true,"proof":{"at":"2026-11-25T18:48:38","ok":false,"archivist_route":{"ip":"1.2.3.4","loc":"GB"},"home":{"ip":"1.2.3.4","loc":"GB"},"detail":"not connected","current":false},
-     "paused_by_vpn":[{"gid":"x"},{"gid":"y"}],"problem":"Windscribe isn't connected","programs":{"archivist":"C:\\py\\python.exe","aria2":"C:\\a\\aria2c.exe"}}
+    {"hashboard":true,"provider":"windscribe","connected":false,"connecting":false,"location":"","chosen_location":"Amsterdam","automatic":true,
+     "proxy":"socks5h://127.0.0.1:9119","address":null,"data_used":1342177280,"data_limit":10737418240,"data_left":9395240960,"proven":null,
+     "downloads_through_vpn":true,"holding_downloads":true,
+     "paused_by_vpn":[{"gid":"x","name":"Big Buck Bunny (2008)","since":"2026-11-30T10:00:00"},{"gid":"y","name":"Sintel (2010)","since":1764500000}],
+     "bound_to":null,"problem":"Choose a location first.","note":"Choose a location first: automatic never connects without one."}
     """);
-Check("archivist: its VPN state is read; unknowns stay unknown (sign-in, firewall), sizes as numbers or words",
-    vpn is { Provider: "windscribe", Installed: true, LoggedIn: null, Firewall: null, Holding: true, PausedByVpn: 2, ChosenLocation: "Netherlands", DataLimit: "10.00 GB", ProgramArchivist: @"C:\py\python.exe" }
-    && vpn.DataUsed == "1.3 GB" && vpn.Proof is { Ok: false, Archivist.Loc: "GB", Downloads: null });
+Check("archivist: its view of HashBoard's VPN is read (on or off, where, automatic, the route, sizes as numbers, what's held and since when); unknowns stay unknown",
+    vpn is { HashBoard: true, Provider: "windscribe", Connected: false, Connecting: false, ChosenLocation: "Amsterdam", Automatic: true, Proxy: "socks5h://127.0.0.1:9119",
+             Address: null, Proven: null, DownloadsThroughVpn: true, Holding: true, BoundTo: null, Problem: "Choose a location first.", DataUsed: "1.3 GB", DataLimit: "10.0 GB" }
+    && vpn.Held.Count == 2 && vpn.Held[0] is { Gid: "x", Name: "Big Buck Bunny (2008)" } && vpn.Held[0].Since == new DateTime(2026, 11, 30, 10, 0, 0)
+    && vpn.Held[1].Since == DateTimeOffset.FromUnixTimeSeconds(1764500000).LocalDateTime && vpn.Note.StartsWith("Choose a location"));
+Check("archivist: what the page shows of the VPN changes when what's held changes (names too, not only how many)",
+    vpn!.Sig().Contains("Sintel (2010)") && vpn.Sig() != (vpn with { Held = new[] { vpn.Held[0], vpn.Held[0] } }).Sig());
+Check("archivist: connected, its address, the downloader's tie and HashBoard's check are read",
+    ArchivistApi.ParseVpn("""{"hashboard":true,"connected":true,"location":"Atlanta","address":"10.112.4.9","bound_to":"10.112.4.9","proven":true,"paused_by_vpn":[]}""")
+        is { Connected: true, Location: "Atlanta", Address: "10.112.4.9", BoundTo: "10.112.4.9", Proven: true, Held.Count: 0 });
+Check("archivist: an Archivist from before 2.0 (no word of HashBoard) reads as such; a held count without a list still counts",
+    ArchivistApi.ParseVpn("""{"provider":"windscribe","auto":true,"downloads_through_vpn":true,"paused_by_vpn":3}""") is { HashBoard: null, Automatic: false, DownloadsThroughVpn: true, Held.Count: 3 }
+    && ArchivistApi.ParseVpn("""{"hashboard":false,"problem":"HashBoard isn't answering."}""") is { HashBoard: false, Problem: "HashBoard isn't answering." });
 Check("archivist: an answer that isn't JSON, or isn't the expected shape, gives nothing or blanks (never an error)",
-    ArchivistApi.ParseStatus("<html>") == null && ArchivistApi.ParseVpn("[]") is { Provider: "", Installed: false } && ArchivistApi.ParseSources("{}").Count == 0);
+    ArchivistApi.ParseStatus("<html>") == null && ArchivistApi.ParseVpn("<html>") == null && ArchivistApi.ParseVpn("[]") is { Provider: "", HashBoard: null, Held.Count: 0 }
+    && ArchivistApi.ParseSources("{}").Count == 0);
+
+// The VPN in short, in Archivist's status
+var withVpn = ArchivistApi.ParseStatus("""
+    {"version":"2.0.0","jobs":{"held_for_vpn":2},"vpn":{"hashboard":true,"connected":false,"location":"","downloads_through_vpn":true,"holding_downloads":true,
+     "paused_by_vpn":2,"problem":"The VPN is off.","data_used":1342177280,"data_limit":null}}
+    """);
+Check("archivist: the VPN in short is read from its status (held count, why); without one there's none",
+    withVpn?.Vpn is { HashBoard: true, Connected: false, DownloadsThroughVpn: true, Holding: true, Paused: 2, Problem: "The VPN is off.", DataUsed: "1.3 GB", DataLimit: "" }
+    && withVpn.Held == 2 && ArchivistApi.ParseStatus("""{"version":"1.0.0"}""")?.Vpn == null);
+
+// What the VPN card says
+static VpnState Vs(bool? hashboard = true, string provider = "windscribe", bool connected = false, bool automatic = true, string problem = "", int held = 0,
+    bool downloads = true, string location = "", string? bound = null, string note = "") =>
+    new(hashboard, provider, connected, false, location, "Amsterdam", automatic, "socks5h://127.0.0.1:9119", null, "1.3 GB", "10.0 GB", "8.7 GB", null, downloads, held > 0,
+        Enumerable.Range(0, held).Select(i => new HeldDownload("g" + i, "Film " + i, null)).ToList(), bound, problem, note);
+var resting = ArchivistPage.VpnCardView(Vs(note: "Off until something needs it."));
+Check("archivist card: automatic and off with nothing waiting is normal (grey, no warning; HashBoard's note isn't said twice): " + resting.Title,
+    resting is { Title: "Off until something needs it", Dot: "Muted", Border: "Border" } && !resting.Lines.Any(l => l.Warn)
+    && resting.Lines.Count(l => l.Text.StartsWith("Off until")) == 0 && resting.Lines.Any(l => l.Text == "Used 1.3 GB of 10.0 GB this month (8.7 GB left).")
+    && resting.Lines.Any(l => l.Text.StartsWith("Downloads go through the VPN: while it's off they wait")));
+var heldCard = ArchivistPage.VpnCardView(Vs(automatic: false, problem: "The VPN is off.", held: 2, note: "Only when you connect it."));
+Check("archivist card: downloads held say how many and why, in the warning colour: " + heldCard.Lines[0].Text,
+    heldCard is { Title: "Off", Dot: "Warn", Border: "Warn" } && heldCard.Lines[0] == new CardLine("2 downloads are waiting for the VPN. The VPN is off.", true)
+    && heldCard.Lines.Any(l => l.Text == "Automatic is off: it's on only when you connect it.") && !heldCard.Lines.Any(l => l.Text == "Only when you connect it."));
+Check("archivist card: with automatic on and nothing wrong, HashBoard is switching it on for them",
+    ArchivistPage.VpnCardView(Vs(held: 1)).Lines[0].Text == "1 download is waiting for the VPN. HashBoard is switching it on for them.");
+var onCard = ArchivistPage.VpnCardView(Vs(connected: true, location: "Atlanta", bound: "10.112.4.9"));
+Check("archivist card: on says where, and that downloads go through it (tied to the VPN)",
+    onCard is { Title: "On, connected to Atlanta", Dot: "Accent", Border: "Accent" } && onCard.Lines.Any(l => l.Text == "Downloads go through it: the downloader is tied to the VPN (10.112.4.9)."));
+Check("archivist card: downloads on the home connection are said so",
+    ArchivistPage.VpnCardView(Vs(downloads: false)).Lines.Any(l => l.Text.StartsWith("Downloads use your home connection")));
+Check("archivist card: no VPN chosen, Archivist unable to reach HashBoard, an Archivist from before 2.0, and no answer each say so",
+    ArchivistPage.VpnCardView(Vs(provider: "none")) is { Title: "No VPN is chosen on HashBoard's VPN page", Dot: "Warn" }
+    && ArchivistPage.VpnCardView(Vs(hashboard: false, problem: "HashBoard isn't answering.")) is { Title: "Archivist can't reach HashBoard's VPN", Dot: "Danger" } cant
+        && cant.Lines.Any(l => l is { Text: "HashBoard isn't answering.", Warn: true })
+    && ArchivistPage.VpnCardView(Vs(hashboard: null)) is { Title: "This Archivist doesn't use HashBoard's VPN" } old && old.Lines[0].Text.Contains("Archivist 2.0")
+    && ArchivistPage.VpnCardView(null) is { Title: "Not known: Archivist isn't answering", Lines.Count: 0 });
+
 Check("archivist: its search sources are listed", ArchivistApi.ParseSources("""{"sources":[{"id":"archive","name":"Internet Archive","kind":"archive","enabled":true,"vpn":false,"builtin":true}]}""").Single() is { Builtin: true, Vpn: false });
 Check("archivist: a source's address and whether it has a key are read (the key itself never comes back)",
     ArchivistApi.ParseSources("""{"sources":[{"id":"a1","name":"Mine","kind":"torznab","enabled":true,"vpn":true,"builtin":false,"url":"https://x/api","has_key":true,"key_hint":"4321"}]}""").Single()
         is { Url: "https://x/api", HasKey: true, KeyHint: "4321", Builtin: false });
-Check("archivist: the VPN settings come with the state (adapter name, hard guard)",
-    ArchivistApi.ParseVpn("""{"provider":"adapter","adapter_name_setting":"WireGuard","bind_guard":true}""") is { AdapterSetting: "WireGuard", BindGuard: true });
-Check("archivist: automatic mode is read (on, whose connection, what it's doing, minutes it stays on); an older Archivist means off, 10 min",
-    ArchivistApi.ParseVpn("""{"provider":"windscribe","auto":true,"auto_connected":true,"auto_note":"Automatic: on for your downloads","linger_min":30}""")
-        is { Auto: true, AutoConnected: true, AutoNote: "Automatic: on for your downloads", LingerMin: 30 }
-    && ArchivistApi.ParseVpn("""{"provider":"windscribe"}""") is { Auto: false, LingerMin: 10, AutoNote: "" });
-
-// Windscribe's locations, for the picker
-var locs = ArchivistApi.ParseLocations("""
-    {"locations":[
-      {"country":"US East","cc":"US","city":"New York","value":"New York","pro":false,"tz_hours":-5.0},
-      {"country":"Japan","cc":"JP","city":"Tokyo","value":"Tokyo","pro":true,"tz_hours":9.0},
-      {"country":"Netherlands","cc":"NL","city":"Amsterdam","value":"Amsterdam","pro":false,"tz_hours":1.0},
-      {"country":"Romania","cc":"RO","city":"Bucharest","value":"Bucharest","pro":false,"tz_hours":2.0},
-      {"country":"Hong Kong","cc":"HK","city":"Hong Kong","value":"Hong Kong","pro":false},
-      {"country":"nowhere","value":""}],
-     "problem":"","chosen":"Amsterdam","free_plan":true,"fetched_at":"2026-11-26T00:30:00"}
-    """)!;
-Check("archivist: Windscribe's locations are read (a row without a value is left out)",
-    locs.Rows.Count == 5 && locs.Chosen == "Amsterdam" && locs.FreePlan && locs.FetchedAt == new DateTime(2026, 11, 26, 0, 30, 0) && locs.Rows[4].TzHours == null);
-Check("archivist: on a free plan the picker shows only what it can use, nearest first (from the UK: Amsterdam, Bucharest, New York; unknown hours last)",
-    locs.Usable(0).Select(r => r.City).SequenceEqual(new[] { "Amsterdam", "Bucharest", "New York", "Hong Kong" }));
-Check("archivist: on Pro, Pro places are shown too; nearest is from wherever the PC is (here Tokyo's)",
-    (locs with { FreePlan = false }).Usable(9).Select(r => r.City).First() == "Tokyo");
-Check("archivist: a place reads as city and region, once when they're the same",
-    ArchivistPage.LocationLabel(locs.Rows[0]) == "New York · US East" && ArchivistPage.LocationLabel(locs.Rows[4]) == "Hong Kong");
-Check("archivist: no answer, or not the expected shape, gives no list or an empty one", ArchivistApi.ParseLocations("<html>") == null && ArchivistApi.ParseLocations("{}")!.Rows.Count == 0);
 
 // categories
 var cats = ArchivistApi.ParseCategories("""{"categories":[{"name":"movies","dest":"F:\\Media\\Movies","mode":"movie"},{"name":"misc","dest":"D:\\x"},{"name":"","dest":"D:\\y"}]}""");
@@ -126,65 +150,6 @@ Check("archivist: categories are read (no mode = as it is; a nameless one is lef
     cats.Count == 2 && cats[0] == new CategoryRow("movies", @"F:\Media\Movies", "movie") && cats[1].Mode == "flat" && ArchivistApi.ParseCategories("nope").Count == 0);
 Check("archivist: how a category's files are put away, in words",
     ArchivistPage.ModeText("movie") == "films: Title (Year)" && ArchivistPage.ModeText("tv") == "shows: Show\\Season NN" && ArchivistPage.ModeText("flat") == "as it is");
-
-// ------------------------------------------------------------------ archivist: Windscribe's exported preferences, edited for split tunnelling
-// Shaped like Windscribe 2.16's Export (Preferences > Advanced Options > App Preferences), from its open-source app.
-const string export = """
-    {
-        "engineSettings": { "firewallSettings": { "mode": 0, "when": 1 }, "isAllowLanTraffic": true, "language": "en" },
-        "guiSettings": {
-            "isLaunchOnStartup": true,
-            "isMinimizeAndCloseToTray": false,
-            "shareProxyGateway": { "isEnabled": false, "proxySharingMode": 0 },
-            "splitTunneling": {
-                "settings": { "active": false, "mode": 0 },
-                "apps": [
-                    { "active": true, "name": "chrome.exe", "type": 1, "fullName": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "icon": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" },
-                    { "active": false, "name": "old.exe", "type": 0, "fullName": "C:\\Old\\old.exe", "icon": "" }
-                ],
-                "networkRoutes": [ { "type": 0, "name": "192.168.1.0/24" } ]
-            },
-            "trayIconColour": 0
-        },
-        "persistentState": { "networkWhitelist": [], "lastLocation": "NL" }
-    }
-    """;
-string[] programs = { @"C:\Py\archivist-python.exe", @"C:\Users\x\scoop\apps\aria2\current\aria2c.exe", @"C:\Users\x\scoop\apps\aria2\1.37.0-1\aria2c.exe" };
-var (wsJson, wsChange, wsError) = WindscribeSettings.Prepare(export, programs, _ => true);
-var wsOut = wsJson != null ? System.Text.Json.Nodes.JsonNode.Parse(wsJson)!.AsObject() : null;
-var wsIn = System.Text.Json.Nodes.JsonNode.Parse(export)!.AsObject();
-var wsSt = wsOut?["guiSettings"]?["splitTunneling"];
-var wsApps = wsSt?["apps"]?.AsArray().Select(a => a!.AsObject()).ToList() ?? new();
-Check("archivist/windscribe: split tunnelling is switched on, Inclusive, with Archivist's three programs on (name, user-added, icon = the program)",
-    wsError == null && wsSt?["settings"]?["active"]?.GetValue<bool>() == true && wsSt?["settings"]?["mode"]?.GetValue<int>() == 1
-    && programs.All(p => wsApps.Any(a => a["fullName"]!.GetValue<string>() == p && a["active"]!.GetValue<bool>() && a["type"]!.GetValue<int>() == 0 && a["icon"]!.GetValue<string>() == p && a["name"]!.GetValue<string>() == System.IO.Path.GetFileName(p))));
-Check("archivist/windscribe: another program that was on is kept but switched off (Inclusive would send it through the VPN); one already off stays off",
-    wsApps.Single(a => a["name"]!.GetValue<string>() == "chrome.exe")["active"]!.GetValue<bool>() == false && wsApps.Any(a => a["name"]!.GetValue<string>() == "old.exe")
-    && wsChange!.SwitchedOff.SequenceEqual(new[] { "chrome.exe" }));
-Check("archivist/windscribe: Exclude-mode addresses are taken out when it turns Inclusive (they'd flip to going through the VPN), and said so",
-    wsSt?["networkRoutes"]?.AsArray().Count == 0 && wsChange!.RoutesRemoved.SequenceEqual(new[] { "192.168.1.0/24" }) && wsChange.Summary().Contains("192.168.1.0/24"));
-Check("archivist/windscribe: everything else in the file is exactly as exported (Import replaces all of Windscribe's settings)",
-    wsOut != null && System.Text.Json.Nodes.JsonNode.DeepEquals(wsOut["engineSettings"], wsIn["engineSettings"]) && System.Text.Json.Nodes.JsonNode.DeepEquals(wsOut["persistentState"], wsIn["persistentState"])
-    && wsOut["guiSettings"]!["isLaunchOnStartup"]!.GetValue<bool>() && System.Text.Json.Nodes.JsonNode.DeepEquals(wsOut["guiSettings"]!["shareProxyGateway"], wsIn["guiSettings"]!["shareProxyGateway"])
-    && wsOut["guiSettings"]!.AsObject().Select(kv => kv.Key).SequenceEqual(wsIn["guiSettings"]!.AsObject().Select(kv => kv.Key)));
-Check("archivist/windscribe: paths keep their backslashes in the file (not escaped into \\u sequences)", wsJson?.Contains(@"C:\\Py\\archivist-python.exe") == true);
-
-var (again, againChange, againError) = WindscribeSettings.Prepare(wsJson ?? "", programs, _ => true);
-var againApps = System.Text.Json.Nodes.JsonNode.Parse(again ?? "{}")?["guiSettings"]?["splitTunneling"]?["apps"]?.AsArray();
-Check("archivist/windscribe: done twice, nothing is listed twice and nothing more changes",
-    againError == null && againApps?.Count == 5 && againChange!.Added.Count == 0 && againChange.SwitchedOff.Count == 0 && againChange is { WasOn: true, WasInclusive: true } && againChange.Summary().StartsWith("Split tunnelling stays on"));
-
-var inclusive = export.Replace("\"active\": false, \"mode\": 0", "\"active\": true, \"mode\": 1").Replace(@"C:\\Old\\old.exe", @"C:/Py/archivist-python.exe");
-var (_, incChange, _) = WindscribeSettings.Prepare(inclusive, programs, _ => true);
-Check("archivist/windscribe: already Inclusive, its addresses stay; Archivist listed with forward slashes counts as listed",
-    incChange is { RoutesKept: 1, RoutesRemoved.Count: 0, Added.Count: 2 });
-Check("archivist/windscribe: not Windscribe's file, not JSON, or a program missing from this PC: refused with the reason",
-    WindscribeSettings.Prepare("""{"a":{"b":1}}""", programs, _ => true).Error?.Contains("Export") == true
-    && WindscribeSettings.Prepare("not json", programs, _ => true).Error?.Contains("JSON") == true
-    && WindscribeSettings.Prepare(export, programs, p => !p.Contains("1.37")).Error?.Contains("1.37.0-1") == true
-    && WindscribeSettings.Prepare(export, Array.Empty<string>(), _ => true).Error != null);
-Check("archivist/windscribe: the edited copy goes beside the export, which stays as it was",
-    WindscribeSettings.OutputPath(@"C:\Users\x\Downloads\ws.json") == @"C:\Users\x\Downloads\ws - Archivist split tunnelling.json");
 
 Console.WriteLine($"\n{passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;
