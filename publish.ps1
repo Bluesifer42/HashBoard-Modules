@@ -18,7 +18,7 @@ $exe    = Join-Path $app 'HashBoard.exe'
 $hb     = Join-Path $app 'hb.exe'
 $marker = Join-Path $app '.updating'
 $source = Join-Path $root 'source'
-$modules = @(@{ Id = 'discs'; Project = 'src\Discs' }, @{ Id = 'archivist'; Project = 'src\Archivist' }) | Where-Object { -not $Only -or $_.Id -eq $Only }
+$modules = @(@{ Id = 'discs'; Project = 'src\Discs' }, @{ Id = 'archivist'; Project = 'src\Archivist' }, @{ Id = 'record'; Project = 'src\Recorder' }) | Where-Object { -not $Only -or $_.Id -eq $Only }
 if ($modules.Count -eq 0) { throw "There's no module called '$Only' here." }
 
 Write-Host 'Running tests...' -ForegroundColor Cyan

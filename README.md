@@ -8,6 +8,7 @@ the official **module source** (`source/`): the signed list HashBoard's store re
 |---|---|
 | **Discs** | Rip your own DVDs and Blu-rays into Jellyfin with MakeMKV: the main film, named `Title (Year)`, one disc after another. |
 | **Archivist** | HashBoard's side of Archivist, the downloader: its downloads, whether they go through HashBoard's VPN (and what's held for it), its search sources and categories, and its setup. |
+| **Recorder** (`record`) | Screen recording with ffmpeg: all screens, one screen, a dragged region or a window, into an MP4. Hotkeys, marks and clips; `hb record start/stop` so an agent can record while it runs a test. Silent video, encoded on the graphics card. |
 
 ## How a module is built
 

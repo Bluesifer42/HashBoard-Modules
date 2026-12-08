@@ -2,6 +2,7 @@
 //   dotnet run --project tests/HashBoard.Modules.Tests -c Release
 using HashBoard.Archivist;
 using HashBoard.Discs;
+using HashBoard.Recorder;
 
 int passed = 0, failed = 0;
 void Check(string label, bool ok)
@@ -150,6 +151,113 @@ Check("archivist: categories are read (no mode = as it is; a nameless one is lef
     cats.Count == 2 && cats[0] == new CategoryRow("movies", @"F:\Media\Movies", "movie") && cats[1].Mode == "flat" && ArchivistApi.ParseCategories("nope").Count == 0);
 Check("archivist: how a category's files are put away, in words",
     ArchivistPage.ModeText("movie") == "films: Title (Year)" && ArchivistPage.ModeText("tv") == "shows: Show\\Season NN" && ArchivistPage.ModeText("flat") == "as it is");
+
+// ------------------------------------------------------------------ recorder: screens, plans, ffmpeg's lists, names, times
+var s1 = new ScreenInfo(0, @"\\.\DISPLAY1", new PixelRect(0, 0, 1920, 1080), true);
+var s2 = new ScreenInfo(0, @"\\.\DISPLAY5", new PixelRect(1920, -854, 1080, 1920), false);
+var numbered = Screens.Number(new[] { s2, s1 });
+Check("record: the main screen is screen 1, the others follow by position", numbered[0] is { Number: 1, Device: @"\\.\DISPLAY1" } && numbered[1] is { Number: 2, Portrait: true });
+var map = new CaptureMap { Layout = Screens.Layout(numbered), Entries = { new CaptureMapEntry { Device = @"\\.\DISPLAY1", Adapter = 1, Output = 1 } } };
+var matched = Screens.WithMap(numbered, map);
+Check("record: the capture map lays the card's outputs over the screens; a screen not in it takes GDI capture; a map for another layout is ignored",
+    matched[0] is { Adapter: 1, Output: 1, Transpose: 0, FastCapture: true } && matched[1] is { Adapter: null, FastCapture: false }
+    && Screens.WithMap(numbered, new CaptureMap { Layout = "other", Entries = map.Entries })[0].FastCapture == false && Screens.Layout(numbered).Contains(@"\\.\DISPLAY5=1920,-854,1080,1920"));
+var tiny = new byte[] { 1, 2, 3, 4, 5, 6 };      // 3 wide, 2 tall
+Check("record: a frame turns clockwise and anticlockwise (3x2 becomes 2x3), and a turn each way comes back",
+    CaptureProbe.Rotate(tiny, 3, 2, true).SequenceEqual(new byte[] { 4, 1, 5, 2, 6, 3 }) && CaptureProbe.Rotate(tiny, 3, 2, false).SequenceEqual(new byte[] { 3, 6, 2, 5, 1, 4 })
+    && CaptureProbe.Rotate(CaptureProbe.Rotate(tiny, 3, 2, true), 2, 3, false).SequenceEqual(tiny));
+Check("record: frames are compared by their mean difference", CaptureProbe.Diff(new byte[] { 0, 10 }, new byte[] { 10, 0 }) == 10 && CaptureProbe.Diff(tiny, tiny) == 0 && CaptureProbe.Diff(tiny, new byte[1]) == 255);
+// A pretend laptop like this one: the card opens outputs 0 and 1 only; output 1 is the portrait screen, sideways; output 0 is some other picture.
+static byte[] Pat(int w, int h, int seed) => Enumerable.Range(0, w * h).Select(i => (byte)((i * 37 + seed * 11 + (i / w) * 5) % 256)).ToArray();
+var portraitShot = Pat(36, 64, 2);
+var grabWas = CaptureProbe.Grab;
+var asked = new List<string>();
+CaptureProbe.Grab = (_, args) =>
+{
+    var text = string.Join(" ", args); asked.Add(text);
+    if (text.Contains("gdigrab")) return text.Contains("-offset_x 1920") ? portraitShot : Pat(64, 36, 1);
+    if (text.Contains("output_idx=1") && (text.Contains("dx:0") || text.Contains("dx:1"))) return CaptureProbe.Rotate(portraitShot, 36, 64, false);   // both cards list the portrait screen
+    if (text.Contains("output_idx=0") && text.Contains("dx:0")) return Pat(64, 36, 7);
+    return null;
+};
+var probed = CaptureProbe.Probe("ffmpeg", numbered);
+CaptureProbe.Grab = grabWas;
+Check("record: the probe matches outputs to screens by looking, turning a portrait frame both ways; the same screen listed by both cards counts once; what matches nothing is left out",
+    probed.Entries.Count == 1 && probed.Entries[0] is { Device: @"\\.\DISPLAY5", Adapter: 0, Output: 1, Transpose: 1 } && probed.Layout == Screens.Layout(numbered)
+    && probed.Notes.Any(n => n.StartsWith("Screen 1: no output matched")) && probed.Notes.Any(n => n.Contains("3 outputs (2 different)"))
+    && asked.Count(a => a.Contains("gdigrab")) == 2 && asked.Any(a => a.Contains("dx:1")));
+Check("record: likeness tells a screen from another dark one where the mean difference can't",
+    CaptureProbe.Correlation(tiny, tiny) == 1 && CaptureProbe.Correlation(tiny, tiny.Reverse().ToArray()) == -1 && Math.Abs(CaptureProbe.Correlation(new byte[] { 1, 2, 1, 2 }, new byte[] { 5, 5, 5, 5 })) == 0);
+var caps = FfmpegCaps.Parse(@"C:\ffmpeg\bin\ffmpeg.exe", "ffmpeg version 8.1-essentials_build-www.gyan.dev Copyright (c) 2000-2026\nbuilt with gcc",
+    " ..FV....... ddagrab           Grab Windows Desktop images using Desktop Duplication API\n ... crop              Crop the input video.",
+    " D  dshow           DirectShow capture\n D  gdigrab         GDI API Windows frame grabber",
+    " V....D h264_nvenc           NVIDIA NVENC H.264 encoder (codec h264)\n V..... libx264              libx264 H.264 / AVC\n A....D aac                  AAC (Advanced Audio Coding)");
+Check("record: ffmpeg's lists are read (version, the captures, the video encoders; the card's encoder first)",
+    caps is { Version: "8.1-essentials_build-www.gyan.dev", Ddagrab: true, Gdigrab: true, Encoder: "h264_nvenc" } && caps.Encoders.Contains("libx264") && !caps.Encoders.Contains("aac"));
+var noNv = FfmpegCaps.Parse("x", "", "", " D  gdigrab  x", " V..... libx264  x");
+Check("record: without the card's encoders, x264 is used; without captures, nothing can be recorded", noNv is { Encoder: "libx264", Ddagrab: false, CanCapture: true } && FfmpegCaps.Parse("x", "", "", "", "").CanCapture == false);
+var cfg = new RecorderSettings { FrameRate = 30, Quality = "better", ShowMouse = true };
+var (tScreen1, _) = CapturePlan.ChooseTarget("screen:1", matched, "", "", Array.Empty<WindowInfo>());
+var (p1, _) = CapturePlan.Make(tScreen1!, matched, caps, cfg, 1800);
+var args1 = p1!.Args(@"D:\out\a.mp4");
+Check("record: screen 1 is captured on the card (ddagrab on its adapter and output, a CUDA device for NVENC, hwdownload), fragmented MP4 with a cap",
+    p1.Method == CaptureMethod.Ddagrab && args1.SequenceEqual(new[] { "-hide_banner", "-loglevel", "warning", "-nostats", "-progress", "pipe:1", "-init_hw_device", "d3d11va=dx:1", "-init_hw_device", "cuda=cu", "-filter_hw_device", "dx",
+        "-f", "lavfi", "-i", "ddagrab=output_idx=1:framerate=30:draw_mouse=1", "-vf", "hwdownload,format=bgra", "-c:v", "h264_nvenc", "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-maxrate", "40M", "-bufsize", "80M",
+        "-g", "60", "-pix_fmt", "yuv420p", "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "1000000", "-flush_packets", "1", "-t", "1800", "-y", @"D:\out\a.mp4" }));
+var (tScreen2, _) = CapturePlan.ChooseTarget("screen 2", matched, "", "", Array.Empty<WindowInfo>());
+var (p2, _) = CapturePlan.Make(tScreen2!, matched, caps, new RecorderSettings { ShowMouse = false, FrameRate = 60, Quality = "better" }, 600);
+var args2 = p2!.Args("b.mp4");
+Check("record: the turned screen falls back to gdigrab at its place on the desktop, without the mouse, at 60 fps",
+    p2.Method == CaptureMethod.Gdigrab && args2.Skip(6).Take(14).SequenceEqual(new[] { "-f", "gdigrab", "-framerate", "60", "-draw_mouse", "0", "-offset_x", "1920", "-offset_y", "-854", "-video_size", "1080x1920", "-i", "desktop" }) && args2.Contains("-g") && args2[args2.IndexOf("-g") + 1] == "120");
+var (tAll, _) = CapturePlan.ChooseTarget("all", matched, "", "", Array.Empty<WindowInfo>());
+var (pAll, _) = CapturePlan.Make(tAll!, matched, caps, cfg, 60);
+Check("record: all screens is the box round them, with gdigrab", tAll!.Area == new PixelRect(0, -854, 3000, 1934) && pAll!.Method == CaptureMethod.Gdigrab && pAll.Width == 3000 && pAll.Height == 1934);
+var (tRegion, _) = CapturePlan.ChooseTarget("region", matched, "10,20,301,201", "", Array.Empty<WindowInfo>());
+var (pRegion, _) = CapturePlan.Make(tRegion!, matched, caps, cfg, 60);
+Check("record: a region inside one screen uses the card's capture with offsets, and an odd size is cropped even",
+    pRegion is { Method: CaptureMethod.Ddagrab, Width: 300, Height: 200 } && pRegion.Args("c.mp4").Contains("ddagrab=output_idx=1:framerate=30:draw_mouse=1:offset_x=10:offset_y=20:video_size=301x201") && pRegion.Args("c.mp4").Contains("hwdownload,format=bgra,crop=300:200:0:0"));
+var (tAcross, _) = CapturePlan.ChooseTarget("region", matched, "1800,0,400,300", "", Array.Empty<WindowInfo>());
+Check("record: a region across two screens uses gdigrab", CapturePlan.Make(tAcross!, matched, caps, cfg, 60).Plan?.Method == CaptureMethod.Gdigrab);
+var turned = Screens.WithMap(numbered, new CaptureMap { Layout = Screens.Layout(numbered), Entries = { new CaptureMapEntry { Device = @"\\.\DISPLAY5", Adapter = 0, Output = 1, Transpose = 1 } } });
+var (tTurned, _) = CapturePlan.ChooseTarget("screen:2", turned, "", "", Array.Empty<WindowInfo>());
+var pTurned = CapturePlan.Make(tTurned!, turned, caps, cfg, 60).Plan!;
+var (tTurnedPart, _) = CapturePlan.ChooseTarget("region", turned, "2000,0,300,200", "", Array.Empty<WindowInfo>());
+Check("record: a portrait screen the card opens sideways is taken off the card and turned upright; a part of it takes GDI capture",
+    pTurned.Method == CaptureMethod.Ddagrab && pTurned.Args("t.mp4").Contains("hwdownload,format=bgra,transpose=1") && pTurned is { Width: 1080, Height: 1920 }
+    && CapturePlan.Make(tTurnedPart!, turned, caps, cfg, 60).Plan!.Method == CaptureMethod.Gdigrab);
+Check("record: a region off the desktop, a missing screen and nonsense are refused in words",
+    CapturePlan.ChooseTarget("region", matched, "5000,5000,100,100", "", Array.Empty<WindowInfo>()).Why!.Contains("isn't on the desktop")
+    && CapturePlan.ChooseTarget("screen:3", matched, "", "", Array.Empty<WindowInfo>()).Why!.Contains("no screen 3") && CapturePlan.ChooseTarget("desk", matched, "", "", Array.Empty<WindowInfo>()).Why!.Contains("Record what?"));
+var wins = new[] { new WindowInfo(new IntPtr(1), "Marketeer - Google Chrome", "chrome", new PixelRect(50, 60, 1000, 700)), new WindowInfo(new IntPtr(2), "Backlot", "chrome", new PixelRect(2000, 0, 800, 600)) };
+var (tWin, _) = CapturePlan.ChooseTarget("window", matched, "", "marketeer", wins);
+Check("record: a window is found by part of its title (case ignored) and recorded where it is",
+    tWin is { Kind: TargetKind.Window, Area: { X: 50, Y: 60, Width: 1000, Height: 700 }, WindowTitle: "Marketeer - Google Chrome" } && DesktopWindows.Find(wins, "Backlot")?.Bounds.X == 2000 && DesktopWindows.Find(wins, "nope") == null);
+Check("record: no capture at all, and a turned screen on an ffmpeg without gdigrab, are explained",
+    CapturePlan.Make(tScreen1!, matched, FfmpegCaps.Parse("x", "", "", "", " V..... libx264  x"), cfg, 60).Why!.Contains("can't capture")
+    && CapturePlan.Make(tScreen2!, matched, FfmpegCaps.Parse("x", "", " ..FV....... ddagrab  x", "", " V..... libx264  x"), cfg, 60).Why!.Contains("isn't on the card's capture"));
+Check("record: the clip is cut exactly (re-encoded) between the two times, silent, with faststart",
+    CapturePlan.ClipArgs("in.mp4", TimeSpan.FromSeconds(3.5), new TimeSpan(0, 1, 2), "h264_nvenc", "best", "out.mp4") is var clip && clip.Take(9).SequenceEqual(new[] { "-hide_banner", "-loglevel", "error", "-ss", "00:00:03.500", "-to", "00:01:02.000", "-i", "in.mp4" })
+    && clip.Contains("-cq") && clip[clip.IndexOf("-cq") + 1] == "19" && clip.Contains("-an") && clip.Last() == "out.mp4"
+    && CapturePlan.RemuxArgs("w.mp4", "f.mp4").SequenceEqual(new[] { "-hide_banner", "-loglevel", "error", "-i", "w.mp4", "-c", "copy", "-movflags", "+faststart", "-y", "f.mp4" }));
+Check("record: ffmpeg's progress lines are read (time so far, size); other lines are ignored",
+    CapturePlan.ParseProgress("out_time_us=1500000") == (TimeSpan.FromSeconds(1.5), null) && CapturePlan.ParseProgress("total_size=20480") == (null, 20480L) && CapturePlan.ParseProgress("progress=continue") == (null, null) && CapturePlan.ParseProgress("garbage") == (null, null));
+Check("record: times are read as 1:23, 1:02:03, 83 or 1m23s, and shown as 1:23 / 1:02:03",
+    CapturePlan.TryParseTime("1:23", out var t1) && t1 == new TimeSpan(0, 1, 23) && CapturePlan.TryParseTime("1:02:03", out var t2) && t2 == new TimeSpan(1, 2, 3) && CapturePlan.TryParseTime("83", out var t3) && t3.TotalSeconds == 83
+    && CapturePlan.TryParseTime("1m23s", out var t4) && t4 == new TimeSpan(0, 1, 23) && !CapturePlan.TryParseTime("abc", out _) && CapturePlan.Clock(new TimeSpan(0, 4, 5)) == "4:05" && CapturePlan.Clock(new TimeSpan(1, 2, 3)) == "1:02:03");
+Check("record: a cap is read as 10m, 90s, 1h30m or a number of minutes",
+    CapturePlan.TryParseDuration("10m", out var d1) && d1.TotalMinutes == 10 && CapturePlan.TryParseDuration("90s", out var d2) && d2.TotalSeconds == 90 && CapturePlan.TryParseDuration("1h30m", out var d3) && d3.TotalMinutes == 90
+    && CapturePlan.TryParseDuration("5", out var d4) && d4.TotalMinutes == 5 && !CapturePlan.TryParseDuration("soon", out _) && !CapturePlan.TryParseDuration("0m", out _));
+Check("record: files are named by date, what was recorded and the project; bad characters go",
+    Naming.For(new DateTime(2026, 12, 8, 21, 5, 0), "Screen 2", "", "ScanGo") == "2026-12-08 21-05 - Screen 2 - ScanGo" && Naming.For(new DateTime(2026, 12, 8, 21, 5, 0), "Screen 2", "Checkout: the bug?", "")
+        == "2026-12-08 21-05 - Checkout the bug" && Naming.ProjectOf("agent in ScanGo (1b0fb5e5)") == "ScanGo" && Naming.ProjectOf("agent in D:\\Projects") == "D:\\Projects" && Naming.ProjectOf("hotkey") == "");
+Check("record: hotkeys are read (Ctrl+Alt+R, F8, Win+M); a bare letter, an unknown word and nothing are refused",
+    Hotkey.TryParse("ctrl + alt + r", out var h1) && h1 is { Modifiers: 3, VirtualKey: 'R', Text: "Ctrl+Alt+R" } && Hotkey.TryParse("F8", out var h2) && h2 is { Modifiers: 0, VirtualKey: 0x77, Text: "F8" }
+    && Hotkey.TryParse("Win+M", out var h3) && h3.Modifiers == 8 && !Hotkey.TryParse("R", out _) && !Hotkey.TryParse("Hyper+R", out _) && !Hotkey.TryParse("", out _) && !Hotkey.TryParse("Ctrl+F25", out _));
+var ra = HashBoard.Recorder.Args.Parse(new[] { "start", "screen:2", "--for", "10m", "--name", "Checkout test", "--all" });
+Check("record: hb record's arguments are read (words, --for and --name with values, bare switches)", ra.Word(0) == "start" && ra.Word(1) == "screen:2" && ra.Get("for") == "10m" && ra.Get("name") == "Checkout test" && ra.Has("all") && !ra.Has("window"));
+Check("record: an argument is quoted for ffmpeg only when it needs it", Ffmpeg.Quote("plain") == "plain" && Ffmpeg.Quote(@"D:\My Videos\a.mp4") == "\"D:\\My Videos\\a.mp4\"" && Ffmpeg.Quote("say \"hi\"") == "\"say \\\"hi\\\"\"");
+Check("record: when a recording was made is said plainly",
+    RecorderPage.When(new DateTime(2026, 12, 8, 9, 5, 0), new DateTime(2026, 12, 8, 15, 0, 0)) == "today 09:05" && RecorderPage.When(new DateTime(2026, 12, 7, 23, 0, 0), new DateTime(2026, 12, 8, 15, 0, 0)) == "yesterday 23:00");
 
 Console.WriteLine($"\n{passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;

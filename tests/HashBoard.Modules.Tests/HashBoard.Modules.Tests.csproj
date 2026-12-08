@@ -7,6 +7,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Discs\HashBoard.Discs.csproj" />
     <ProjectReference Include="..\..\src\Archivist\HashBoard.Archivist.csproj" />
+    <ProjectReference Include="..\..\src\Recorder\HashBoard.Recorder.csproj" />
     <ProjectReference Include="$(HashBoardRoot)src\HashBoard.Kit\HashBoard.Kit.csproj" />
   </ItemGroup>
 </Project>

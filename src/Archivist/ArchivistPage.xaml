@@ -5,7 +5,7 @@
         <StackPanel Margin="32,26,32,32">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="OpenBtn" Style="{StaticResource BtnBase}" Content="Open Archivist" Click="Open_Click"/>
+                    <ContentControl x:Name="OpenHost" Focusable="False"/>
                     <Button x:Name="SetupBtn" Style="{StaticResource BtnBase}" Content="Archivist setup" Margin="8,0,0,0" Click="Setup_Click"/>
                 </StackPanel>
                 <StackPanel>

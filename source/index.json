@@ -4,13 +4,13 @@
   "publisher": "HashBoard",
   "about": "",
   "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2oGEfrBXXe\u002BrsoZFu2bFbWd/Zd05VzGRUpUAWpakQrfT/QQybA/EhSeM8iDqUBjX6ldCXizyiwoNoZX7SnX/1g==",
-  "updated": "2026-11-30T15:35:31.8068407+00:00",
+  "updated": "2026-12-08T21:30:10.2291581+00:00",
   "modules": [
     {
       "id": "archivist",
       "name": "Archivist",
-      "version": "0.5.0",
-      "kit": "1.1",
+      "version": "0.5.1",
+      "kit": "1.3",
       "publisher": "HashBoard",
       "description": "HashBoard\u0027s side of Archivist, the downloader: what it\u0027s downloading, whether its downloads go through HashBoard\u0027s VPN (held while it isn\u0027t usable), its search sources and categories, and its setup. Needs Archivist itself, run as a HashBoard service.",
       "glyph": "\uE896",
@@ -21,6 +21,7 @@
         "hb archivist status, hb archivist vpn"
       ],
       "changes": [
+        "Open in browser and Open in Chrome on the Archivist page, as on the Services page (were one \u0022Open Archivist\u0022 button)",
         "The VPN moved into HashBoard\u0027s own VPN page: it\u0027s on when something needs it, and only what needs it goes through it. Archivist\u0027s page keeps \u0022Downloads go through the VPN\u0022 and what\u0027s held for it, with a button to the VPN page. Needs Archivist 2.0 and HashBoard 0.18.",
         "A tidy download list (Archivist 1.4): what\u0027s downloading, then what finished in the last few days (1, 3 or 7, or always; picked on the Archivist page), older ones folded into \u0022Finished earlier\u0022. Folded ones are hidden, not forgotten: a duplicate still shows every copy, each with its own Delete. The same list is on Archivist\u0027s phone page.",
         "Split tunnelling follows where downloads go: on the home connection, aria2 is left out; Jackett (when HashBoard runs it) is put in, since it asks the sites itself.",
@@ -28,10 +29,10 @@
         "Archivist\u0027s settings are on its HashBoard page now (its phone page is a dashboard): the VPN, search sources (add, test, switch on or off, remove) and categories (add, change, remove).",
         "The VPN location is picked from Windscribe\u0027s own list, nearest first, only places that allow P2P and your plan can use (no typing). Needs Archivist 1.2."
       ],
-      "file": "packages/archivist-0.5.0.zip",
-      "size": 91635,
-      "sha256": "0b65c4bff48caf77fdf4fe57713ab27b96bf5fe7f72464d81cec6b84f9d57d94",
-      "released": "2026-11-30T15:35:31.8068407+00:00"
+      "file": "packages/archivist-0.5.1.zip",
+      "size": 91764,
+      "sha256": "1deeb39f4df02b1681a59d0e72f004e6e68d93f6cd9ad13f0423cdfd98ed5d82",
+      "released": "2026-12-08T21:06:21.8019878+00:00"
     },
     {
       "id": "discs",
@@ -52,9 +53,33 @@
         "First version"
       ],
       "file": "packages/discs-0.1.0.zip",
-      "size": 57514,
-      "sha256": "0f54a4957c645060166bc008525f087ea2b20ffe6ce78f273772039be738f79a",
-      "released": "2026-11-25T19:06:02.8537492+00:00"
+      "size": 57635,
+      "sha256": "626b0f5b7ac74de7058653777996f6ac142965c52c23a0850c02454a8575c845",
+      "released": "2026-12-08T21:06:19.2248426+00:00"
+    },
+    {
+      "id": "record",
+      "name": "Recorder",
+      "version": "0.1.0",
+      "kit": "1.4",
+      "publisher": "HashBoard",
+      "description": "Screen recording with ffmpeg: all screens, one screen, a dragged region or a window, into an MP4 that plays anywhere. Start and stop from the Recorder page, a hotkey, or hb record (so an agent can record while it runs a test). Marks while recording, and clips cut from them. Silent video; the GPU\u0027s encoder when there is one.",
+      "glyph": "",
+      "private": false,
+      "adds": [
+        "the Recorder page in the sidebar",
+        "Recorder setup (ffmpeg, the encoder, the screens, the folder)",
+        "hb record start/stop/mark/status/list/screens/windows",
+        "two hotkeys: start or stop, and mark",
+        "recordings under Running now on the phone"
+      ],
+      "changes": [
+        "First version"
+      ],
+      "file": "packages/record-0.1.0.zip",
+      "size": 103375,
+      "sha256": "22b45d7cfb7e771dbe1344a1aef367a68924cae51798f2ed0a32a52122365409",
+      "released": "2026-12-08T21:30:10.2291581+00:00"
     }
   ]
 }

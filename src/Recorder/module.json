@@ -1,0 +1,12 @@
+{
+  "id": "record",
+  "name": "Recorder",
+  "version": "0.1.0",
+  "kit": "1.4",
+  "publisher": "HashBoard",
+  "description": "Screen recording with ffmpeg: all screens, one screen, a dragged region or a window, into an MP4 that plays anywhere. Start and stop from the Recorder page, a hotkey, or hb record (so an agent can record while it runs a test). Marks while recording, and clips cut from them. Silent video; the GPU's encoder when there is one.",
+  "glyph": "",
+  "entry": "HashBoard.Recorder.dll",
+  "adds": [ "the Recorder page in the sidebar", "Recorder setup (ffmpeg, the encoder, the screens, the folder)", "hb record start/stop/mark/status/list/screens/windows", "two hotkeys: start or stop, and mark", "recordings under Running now on the phone" ],
+  "changes": [ "First version" ]
+}

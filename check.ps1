@@ -1,7 +1,8 @@
 <#
   check.ps1 - the modules' logic tests, then HashBoard's whole screen check with these builds loaded (--modules):
   every HashBoard check plus each module's own, on throwaway data with a pretend disc drive, a pretend MakeMKV and a
-  pretend Archivist (the real ones are never touched). The pictures and ui-check.txt land in .\check-out.
+  pretend Archivist, a pretend ffmpeg and pretend screens (the real ones are never touched). The pictures and
+  ui-check.txt land in .\check-out.
 #>
 $ErrorActionPreference = 'Stop'
 $root   = $PSScriptRoot
@@ -22,7 +23,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 Write-Host 'Logic tests...' -ForegroundColor Cyan
 dotnet run --project (Join-Path $root 'tests\HashBoard.Modules.Tests') -c Release --nologo --no-build | Select-Object -Last 1
 
-foreach ($m in 'Discs', 'Archivist') {
+foreach ($m in 'Discs', 'Archivist', 'Recorder') {
     $dst = Join-Path $mods $m.ToLowerInvariant()
     New-Item -ItemType Directory -Force $dst | Out-Null
     Copy-Item (Join-Path $root "src\$m\bin\Release\net10.0-windows\*") $dst -Recurse

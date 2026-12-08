@@ -31,6 +31,8 @@ public partial class ArchivistPage : UserControl, IModulePage
     {
         _m = module;
         InitializeComponent();
+        // the same Open buttons as the Services page has; they open Archivist's page (on the tailnet when it is served there)
+        OpenHost.Content = KitUi.OpenButtons(() => _m.Service?.Name, () => _m.PageUrl);
         _m.Changed += () => Dispatcher.InvokeAsync(Refresh);
         IsVisibleChanged += async (_, _) =>
         {
@@ -510,6 +512,5 @@ public partial class ArchivistPage : UserControl, IModulePage
         return false;
     }
 
-    void Open_Click(object sender, RoutedEventArgs e) => KitUi.Open(_m.PageUrl);
     void Setup_Click(object sender, RoutedEventArgs e) => Board.Host.OpenSetup("archivist");
 }
