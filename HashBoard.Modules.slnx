@@ -3,6 +3,7 @@
     <Project Path="src/Discs/HashBoard.Discs.csproj" />
     <Project Path="src/Archivist/HashBoard.Archivist.csproj" />
     <Project Path="src/Recorder/HashBoard.Recorder.csproj" />
+    <Project Path="src/Lights/HashBoard.Lights.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/HashBoard.Modules.Tests/HashBoard.Modules.Tests.csproj" />

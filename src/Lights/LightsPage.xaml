@@ -1,0 +1,86 @@
+<UserControl x:Class="HashBoard.Lights.LightsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+        <StackPanel Margin="32,26,32,32">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Style="{StaticResource BtnBase}" Content="Lights setup" VerticalAlignment="Center" Click="Setup_Click"/>
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H1}" Text="Lights"/>
+                    <TextBlock x:Name="StatusText" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                </StackPanel>
+            </DockPanel>
+
+            <Border x:Name="GetCard" Style="{StaticResource Card}" Margin="0,18,0,0">
+                <StackPanel>
+                    <TextBlock FontWeight="SemiBold" FontSize="15" Text="One thing to fetch first: OpenRGB"/>
+                    <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,6,0,12" Text="It's the free, open program that talks to the lights (14 MB, from its own site). HashBoard keeps it in its own folder and runs it out of sight: nothing is installed in Windows, and there's no other app to open."/>
+                    <Button x:Name="GetButton" Style="{StaticResource BtnPrimary}" Content="Get OpenRGB" HorizontalAlignment="Left" Click="Get_Click"/>
+                </StackPanel>
+            </Border>
+
+            <StackPanel x:Name="Controls">
+                <Border Style="{StaticResource Card}" Margin="0,18,0,0">
+                    <StackPanel>
+                        <DockPanel>
+                            <CheckBox x:Name="OnSwitch" DockPanel.Dock="Right" Style="{StaticResource Switch}" Content="Lights on" VerticalAlignment="Center" Click="On_Click"/>
+                            <TextBlock x:Name="DeviceName" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <Border x:Name="Preview" Height="14" CornerRadius="7" Margin="0,12,0,0"/>
+
+                        <TextBlock Style="{StaticResource Label}" Margin="0,16,0,5" Text="BRIGHTNESS"/>
+                        <WrapPanel x:Name="LevelChips"/>
+                        <TextBlock Style="{StaticResource Label}" Margin="0,12,0,5" Text="EFFECT"/>
+                        <WrapPanel x:Name="EffectChips"/>
+                        <StackPanel x:Name="SpeedRow">
+                            <TextBlock Style="{StaticResource Label}" Margin="0,12,0,5" Text="SPEED"/>
+                            <WrapPanel x:Name="SpeedChips"/>
+                        </StackPanel>
+
+                        <StackPanel x:Name="ColourRow">
+                            <TextBlock Style="{StaticResource Label}" Margin="0,12,0,5" Text="COLOUR"/>
+                            <WrapPanel x:Name="Swatches"/>
+                            <TextBlock Style="{StaticResource MutedText}" Margin="0,8,0,6" Text="Or any other: press or drag here. Paler towards the bottom."/>
+                            <Border x:Name="Pad" Height="90" CornerRadius="8" Cursor="Cross" BorderThickness="1" BorderBrush="{StaticResource Border}"
+                                    MouseLeftButtonDown="Pad_Down" MouseMove="Pad_Move" MouseLeftButtonUp="Pad_Up">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                        <GradientStop Offset="0" Color="#FF0000"/><GradientStop Offset="0.1667" Color="#FFFF00"/><GradientStop Offset="0.3333" Color="#00FF00"/>
+                                        <GradientStop Offset="0.5" Color="#00FFFF"/><GradientStop Offset="0.6667" Color="#0000FF"/><GradientStop Offset="0.8333" Color="#FF00FF"/><GradientStop Offset="1" Color="#FF0000"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <Border CornerRadius="7">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                            <GradientStop Offset="0" Color="#00FFFFFF"/><GradientStop Offset="1" Color="#FFFFFFFF"/>
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                </Border>
+                            </Border>
+                        </StackPanel>
+                        <TextBlock x:Name="LightError" Style="{StaticResource Error}" TextWrapping="Wrap" Margin="0,10,0,0" Visibility="Collapsed"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource H2}" Text="SCENES"/>
+                        <StackPanel x:Name="SceneRows" Margin="0,8,0,0"/>
+                        <DockPanel Margin="0,10,0,0">
+                            <Button DockPanel.Dock="Right" Style="{StaticResource BtnBase}" Content="Keep this look" Margin="8,0,0,0" Click="Keep_Click"/>
+                            <TextBox x:Name="SceneName" ToolTip="A name for the look now"/>
+                        </DockPanel>
+                        <TextBlock x:Name="SceneError" Style="{StaticResource Error}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource H2}" Text="NIGHT MODE"/>
+                        <CheckBox x:Name="NightSwitch" Style="{StaticResource Switch}" Margin="0,12,0,0" Content="Dark while the jiggler's night mode is on, and back on after" Click="Night_Click"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

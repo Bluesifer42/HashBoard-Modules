@@ -2,6 +2,8 @@
 //   dotnet run --project tests/HashBoard.Modules.Tests -c Release
 using HashBoard.Archivist;
 using HashBoard.Discs;
+using System.IO;
+using HashBoard.Lights;
 using HashBoard.Recorder;
 
 int passed = 0, failed = 0;
@@ -258,6 +260,58 @@ Check("record: hb record's arguments are read (words, --for and --name with valu
 Check("record: an argument is quoted for ffmpeg only when it needs it", Ffmpeg.Quote("plain") == "plain" && Ffmpeg.Quote(@"D:\My Videos\a.mp4") == "\"D:\\My Videos\\a.mp4\"" && Ffmpeg.Quote("say \"hi\"") == "\"say \\\"hi\\\"\"");
 Check("record: when a recording was made is said plainly",
     RecorderPage.When(new DateTime(2026, 12, 8, 9, 5, 0), new DateTime(2026, 12, 8, 15, 0, 0)) == "today 09:05" && RecorderPage.When(new DateTime(2026, 12, 7, 23, 0, 0), new DateTime(2026, 12, 8, 15, 0, 0)) == "yesterday 23:00");
+
+// ------------------------------------------------------------------ lights: colours, and what the keyboard is told
+Check("lights: colours are read by name, #RRGGBB and #RGB; nonsense isn't",
+    Rgb.TryParse("Warm white", out var ww) && ww.Hex == "#FFAA5A" && Rgb.TryParse("#12ab3F", out var hx) && hx == new Rgb(0x12, 0xAB, 0x3F) && Rgb.TryParse("f0a", out var sh) && sh.Hex == "#FF00AA"
+    && !Rgb.TryParse("beige-ish", out _) && !Rgb.TryParse("", out _) && !Rgb.TryParse("#12345", out _));
+Check("lights: the colour pad goes red, green, blue and back to red, and white at the bottom",
+    Rgb.FromHue(0, 1) == new Rgb(255, 0, 0) && Rgb.FromHue(1 / 3.0, 1) == new Rgb(0, 255, 0) && Rgb.FromHue(2 / 3.0, 1) == new Rgb(0, 0, 255) && Rgb.FromHue(1, 1) == new Rgb(255, 0, 0) && Rgb.FromHue(0.4, 0) == new Rgb(255, 255, 255));
+var blue = new LightLook(new Rgb(0, 0, 255), LightEffect.Steady, LightSpeed.Normal);
+using (var rgb = new PretendOpenRgb { Keyboard = false })
+{
+    Check("lights: no keyboard, no light; and OpenRGB that isn't here is said", OpenRgbLight.Find(rgb, TimeSpan.Zero) == null && OpenRgbLight.Find(new PretendOpenRgb { Here = false }, TimeSpan.Zero) == null);
+    rgb.Keyboard = true;
+    var light = OpenRgbLight.Find(rgb, TimeSpan.Zero);
+    Check("lights: the keyboard is found with its four effects, and looking changes nothing", light is { Name: "Laptop keyboard", Effects.Count: 4 } && rgb.Changes == 0);
+    var keeper = new LightKeeper(light!);
+    await keeper.Ask(new(2, blue with { Effect = LightEffect.Breathe, Speed = LightSpeed.Fast }));
+    Check("lights: OpenRGB is told effect, colour, speed and brightness", keeper.Problem == "" && rgb is { Effect: "Breathing", Colour: "#0000FF", Speed: 3, Level: 2 });
+    await keeper.Ask(new(9, blue));
+    Check("lights: a brightness is held to what the keyboard has", rgb is { Effect: "Static", Level: 3 });
+    int sent = rgb.Changes;
+    await keeper.Ask(new(9, blue)); await keeper.Ask(new(0, blue)); await keeper.Ask(new(0, blue with { Colour = new(255, 0, 0) }));
+    Check("lights: only changes are sent, and a colour picked in the dark waits", rgb.Changes == sent + 1 && rgb is { Level: 0, Colour: "#0000FF" });
+    await keeper.Ask(new(0, blue), again: true);
+    Check("lights: after a sleep it is told again even though nothing changed", rgb.Changes == sent + 2);
+    sent = rgb.Changes;
+    Task last = Task.CompletedTask;
+    for (int i = 0; i < 50; i++) last = keeper.Ask(new(2, blue with { Colour = new((byte)i, 0, 0) }));
+    await last;
+    Check("lights: a burst of changes ends on the last one without sending them all", rgb.Changes - sent < 10 && rgb.Colour == "#310000");
+    rgb.Drop();
+    await keeper.Ask(new(1, blue));
+    Check("lights: when OpenRGB was closed meanwhile it is found again", keeper.Problem == "" && rgb is { Colour: "#0000FF", Level: 1 });
+    rgb.Refuse = true;
+    await keeper.Ask(new(3, blue));
+    Check("lights: a change that didn't take is said", keeper.Problem.Contains("didn't take"));
+}
+using (var settings = System.Text.Json.JsonDocument.Parse(OpenRgbProgram.Settings(4321)))
+{
+    var on = settings.RootElement.GetProperty("Detectors").GetProperty("detectors").EnumerateObject().ToList();
+    Check("lights: OpenRGB is told to look for this keyboard and for nothing else it knows", on.Count > 1900 && on.Where(d => d.Value.GetBoolean()).Select(d => d.Name).SequenceEqual(new[] { "ASUS TUF Laptop" })
+        && settings.RootElement.GetProperty("Server").GetProperty("default_host").GetString() == "127.0.0.1");
+}
+var download = Path.GetTempFileName();
+File.WriteAllText(download, "abc");
+const string abc = "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD";
+Check("lights: a download is used only when it is exactly the one expected", OpenRgbProgram.Wrong(download, 3, abc) == null && OpenRgbProgram.Wrong(download, 4, abc) != null && OpenRgbProgram.Wrong(download, 3, OpenRgbProgram.Sha256) != null);
+File.Delete(download);
+var ls = new LightsSettings { Colour = "#FF0000", Effect = LightEffect.Breathe, Level = 3 };
+Check("lights: a scene keeps the whole look; the same name replaces it; a blank name is refused",
+    ls.Keep("Film") == null && (ls.Colour = "#00FF00") != null && ls.Keep("film") == null && ls.Scenes is [{ Colour: "#00FF00", Level: 3, Effect: LightEffect.Breathe }] && ls.Keep("  ") != null);
+Check("lights: what it shows is said plainly", LightsModule.LookWords(blue, 2) == "blue, medium brightness" && LightsModule.LookWords(blue with { Effect = LightEffect.Breathe }, 1) == "blue, breathe (normal), low brightness"
+    && LightsModule.LookWords(blue with { Effect = LightEffect.Cycle }, 3) == "every colour in turn (normal), high brightness");
 
 Console.WriteLine($"\n{passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;
