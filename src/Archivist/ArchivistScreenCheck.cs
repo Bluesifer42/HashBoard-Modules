@@ -308,7 +308,7 @@ static class ArchivistScreenCheck
                 + string.Join(" | ", recentRows.Select(Head)),
             page.DownloadsPanel.Children.Count == 1 && page.FinishedTitle.Text == "FINISHED IN THE LAST 3 DAYS" && recentRows.Count == 3
             && Head(recentRows[0]).StartsWith("Night Show S01E05") && Head(recentRows[1]).StartsWith("The Long Road (2004)") && Head(recentRows[2]).StartsWith("Release.Name")
-            && Meta(recentRows[0]).Contains("in your library · finished today") && Meta(recentRows[2]).Contains("until its proper name arrives")
+            && Meta(recentRows[0]).Contains("in your library · finished " + (DateTime.Now.AddDays(-0.2).Date == DateTime.Today ? "today" : "yesterday")) && Meta(recentRows[2]).Contains("until its proper name arrives")
             && page.EarlierBtn.Visibility == Visibility.Visible && Btn(page.EarlierBtn).EndsWith("Finished earlier (2)") && page.EarlierPanel.Visibility == Visibility.Collapsed
             && KeepPicked() == "3 days" && page.KeepChips.Children.Count == 4);
         page.EarlierBtn.RaiseEvent(Click());
