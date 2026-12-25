@@ -2,13 +2,14 @@ using System.IO;
 
 namespace HashBoard.Lights;
 
-/// <summary>A device OpenRGB found. One colour for all of it, and the effects it runs by itself.</summary>
+/// <summary>A device OpenRGB found. One colour for all of it; effects that move are its steady colour, changed as they go.</summary>
 public sealed class OpenRgbLight : ILightDevice, IDisposable
 {
-    static readonly (LightEffect Effect, string[] Names)[] Known =
+    static readonly string[] SteadyNames = { "Static" }, CycleNames = { "Color Cycle", "Spectrum Cycle" };
+    /// <summary>In the order they are offered.</summary>
+    static readonly LightEffect[] Known =
     {
-        (LightEffect.Steady, new[] { "Static" }), (LightEffect.Breathe, new[] { "Breathing" }),
-        (LightEffect.Cycle, new[] { "Color Cycle", "Spectrum Cycle" }), (LightEffect.Strobe, new[] { "Strobing" }),
+        LightEffect.Steady, LightEffect.Breathe, LightEffect.Heartbeat, LightEffect.Candle, LightEffect.Blend, LightEffect.Drift, LightEffect.Cycle, LightEffect.Strobe,
     };
 
     readonly ILightEngine _engine;
@@ -22,7 +23,7 @@ public sealed class OpenRgbLight : ILightDevice, IDisposable
         _client = client;
         _device = device;
         _name = device.Name;
-        Effects = Known.Where(k => ModeOf(k.Effect) >= 0).Select(k => k.Effect).ToArray();
+        Effects = Known.Where(e => ModeOf(e) >= 0).ToArray();
     }
 
     /// <summary>The first light OpenRGB has found, or null. Only reads. It may still be looking when it starts: that is waited for.</summary>
@@ -53,7 +54,7 @@ public sealed class OpenRgbLight : ILightDevice, IDisposable
 
     int ModeOf(LightEffect effect)
     {
-        var names = Known.First(k => k.Effect == effect).Names;
+        var names = effect == LightEffect.Cycle ? CycleNames : SteadyNames;
         for (int i = 0; i < _device.Modes.Count; i++) if (names.Contains(_device.Modes[i].Name)) return i;
         return -1;
     }
@@ -64,11 +65,11 @@ public sealed class OpenRgbLight : ILightDevice, IDisposable
     /// <summary>OpenRGB's way of writing a colour: red lowest.</summary>
     public static uint Pack(Rgb c) => c.R | (uint)c.G << 8 | (uint)c.B << 16;
 
-    public string? Show(LightTarget target)
+    public string? Show(LightTarget target, Rgb now)
     {
         for (int attempt = 0; ; attempt++)
         {
-            try { return Send(target); }
+            try { return Send(target, now); }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException)
             {
                 // It was closed or stopped: the next try starts it again.
@@ -79,7 +80,20 @@ public sealed class OpenRgbLight : ILightDevice, IDisposable
         }
     }
 
-    string? Send(LightTarget target)
+    public string? Paint(Rgb now)
+    {
+        if (_client == null) return "OpenRGB isn't running.";
+        // Only the colour: the brightness stays where it is, so the keyboard's own brightness keys still work.
+        try { _client.SetColours(_device.Index, Enumerable.Repeat(Pack(now), _device.Colours.Length).ToArray()); return null; }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            _client.Dispose();
+            _client = null;
+            return "OpenRGB stopped answering: " + ex.Message;
+        }
+    }
+
+    string? Send(LightTarget target, Rgb shade)
     {
         if (_client == null)
         {
@@ -101,9 +115,9 @@ public sealed class OpenRgbLight : ILightDevice, IDisposable
         mode = mode with
         {
             Brightness = Between(mode.BrightnessMin, mode.BrightnessMax, Math.Clamp(target.Level, 0, Levels), Levels),
-            Speed = LightLook.HasSpeed(target.Look.Effect) ? Between(mode.SpeedMin, mode.SpeedMax, (int)target.Look.Speed, 2) : mode.Speed,
+            Speed = target.Look.Effect == LightEffect.Cycle ? Between(mode.SpeedMin, mode.SpeedMax, (int)target.Look.Speed, 2) : mode.Speed,
         };
-        uint colour = Pack(target.Look.Colour);
+        uint colour = Pack(shade);
         // The colour first: choosing the effect then sends both to the lights together.
         _client.SetColours(_device.Index, Enumerable.Repeat(colour, _device.Colours.Length).ToArray());
         _client.SetMode(_device.Index, index, mode);

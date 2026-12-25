@@ -4,7 +4,7 @@
   "publisher": "HashBoard",
   "about": "",
   "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2oGEfrBXXe\u002BrsoZFu2bFbWd/Zd05VzGRUpUAWpakQrfT/QQybA/EhSeM8iDqUBjX6ldCXizyiwoNoZX7SnX/1g==",
-  "updated": "2026-12-25T04:18:55.7774545+00:00",
+  "updated": "2026-12-25T23:43:40.2836269+00:00",
   "modules": [
     {
       "id": "archivist",
@@ -60,24 +60,25 @@
     {
       "id": "lights",
       "name": "Lights",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "kit": "1.4",
       "publisher": "HashBoard",
-      "description": "Keyboard lights without the maker\u0027s app: colour, brightness, effects and saved scenes, and dark while the jiggler\u0027s night mode is on. OpenRGB, the free and open lighting program, does the talking: it is fetched from its own site once (14 MB), kept in this module\u0027s folder and run out of sight, so there is no other app to install. This version lights the built-in keyboard of ASUS TUF laptops. It changes nothing until you pick something.",
+      "description": "Keyboard lights without the maker\u0027s app: colour, brightness, effects that needn\u0027t go dark, and saved scenes, and dark while the jiggler\u0027s night mode is on. OpenRGB, the free and open lighting program, does the talking: it is fetched from its own site once (14 MB), kept in this module\u0027s folder and run out of sight, so there is no other app to install. This version lights the built-in keyboard of ASUS TUF laptops. It changes nothing until you pick something.",
       "glyph": "\uE793",
       "private": false,
       "adds": [
         "the Lights page in the sidebar",
         "Lights setup (OpenRGB, the keyboard, other lighting apps)",
-        "hb lights on/off/colour/effect/level/scene/save/status"
+        "hb lights on/off/colour/effect/floor/second/level/scene/save/status"
       ],
       "changes": [
-        "First version"
+        "Breathe no longer goes fully dark: pick its max and min brightness (also for strobe)",
+        "New effects: heartbeat, candle, two colours and drift, each at three speeds"
       ],
-      "file": "packages/lights-0.1.0.zip",
-      "size": 77392,
-      "sha256": "a313a54733db9bc4125cf4f4fb5bc1baa9bf23881d2ce74fa8db046358d47f2f",
-      "released": "2026-12-25T04:18:55.7774545+00:00"
+      "file": "packages/lights-0.2.0.zip",
+      "size": 84667,
+      "sha256": "bcd8ac2f710b742c440d0de4fada7973ffe628752846de1206544c41448ab175",
+      "released": "2026-12-25T23:43:40.2836269+00:00"
     },
     {
       "id": "record",

@@ -1,12 +1,12 @@
 {
   "id": "lights",
   "name": "Lights",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "kit": "1.4",
   "publisher": "HashBoard",
-  "description": "Keyboard lights without the maker's app: colour, brightness, effects and saved scenes, and dark while the jiggler's night mode is on. OpenRGB, the free and open lighting program, does the talking: it is fetched from its own site once (14 MB), kept in this module's folder and run out of sight, so there is no other app to install. This version lights the built-in keyboard of ASUS TUF laptops. It changes nothing until you pick something.",
+  "description": "Keyboard lights without the maker's app: colour, brightness, effects that needn't go dark, and saved scenes, and dark while the jiggler's night mode is on. OpenRGB, the free and open lighting program, does the talking: it is fetched from its own site once (14 MB), kept in this module's folder and run out of sight, so there is no other app to install. This version lights the built-in keyboard of ASUS TUF laptops. It changes nothing until you pick something.",
   "glyph": "\uE793",
   "entry": "HashBoard.Lights.dll",
-  "adds": [ "the Lights page in the sidebar", "Lights setup (OpenRGB, the keyboard, other lighting apps)", "hb lights on/off/colour/effect/level/scene/save/status" ],
-  "changes": [ "First version" ]
+  "adds": [ "the Lights page in the sidebar", "Lights setup (OpenRGB, the keyboard, other lighting apps)", "hb lights on/off/colour/effect/floor/second/level/scene/save/status" ],
+  "changes": [ "Breathe no longer goes fully dark: pick its max and min brightness (also for strobe)", "New effects: heartbeat, candle, two colours and drift, each at three speeds" ]
 }

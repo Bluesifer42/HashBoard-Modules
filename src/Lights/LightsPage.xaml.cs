@@ -22,15 +22,22 @@ public partial class LightsPage : UserControl, IModulePage
         _m.Changed += () => Dispatcher.InvokeAsync(Refresh);
         IsVisibleChanged += (_, _) => { if (IsVisible) { _sig = _sceneSig = ""; Refresh(); } };
         _drag.Tick += (_, _) => SendDragged();
+        FillSwatches(Swatches, (s, hex) => s.Colour = hex);
+        FillSwatches(SecondSwatches, (s, hex) => s.Second = hex);
+    }
+
+    void FillSwatches(Panel panel, Action<LightsSettings, string> set)
+    {
         foreach (var (name, colour) in Rgb.Named)
         {
             var b = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 8, 8), Background = Fill(colour), BorderThickness = new Thickness(2), Cursor = Cursors.Hand, ToolTip = name, Tag = colour };
-            b.MouseLeftButtonUp += (_, _) => _ = Pick(s => s.Colour = colour.Hex);
-            Swatches.Children.Add(b);
+            b.MouseLeftButtonUp += (_, _) => _ = Pick(s => set(s, colour.Hex));
+            panel.Children.Add(b);
         }
     }
 
     LightsSettings Cfg => _m.Settings;
+    static LinearGradientBrush Between(Rgb a, Rgb b) => new(Color.FromRgb(a.R, a.G, a.B), Color.FromRgb(b.R, b.G, b.B), 0);
     static SolidColorBrush Fill(Rgb c) => new(Color.FromRgb(c.R, c.G, c.B));
 
     internal async Task Pick(Action<LightsSettings> change)
@@ -50,7 +57,7 @@ public partial class LightsPage : UserControl, IModulePage
         LightError.Text = k.Problem;
         LightError.Visibility = k.Problem.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         RefreshScenes();
-        var sig = $"{Cfg.Chosen}|{Cfg.On}|{Cfg.Level}|{Cfg.Colour}|{Cfg.Effect}|{Cfg.Speed}|{Cfg.DarkAtNight}|{_m.Dark}";
+        var sig = $"{Cfg.Chosen}|{Cfg.On}|{Cfg.Level}|{Cfg.Colour}|{Cfg.Effect}|{Cfg.Speed}|{Cfg.Floor}|{Cfg.Second}|{Cfg.DarkAtNight}|{_m.Dark}";
         if (sig == _sig) return;
         _sig = sig;
         DeviceName.Text = k.Device.Name;
@@ -60,6 +67,11 @@ public partial class LightsPage : UserControl, IModulePage
         KitUi.FillChips(LevelChips, Enumerable.Range(1, k.Device.Levels).Select(l => (Up(LightsModule.LevelWord(l)), (object?)l)), Cfg.Chosen ? Cfg.Level : null, t => _ = Pick(s => s.Level = (int)t!));
         KitUi.FillChips(EffectChips, k.Device.Effects.Select(e => (LightsModule.EffectWord(e), (object?)e)), Cfg.Chosen ? Cfg.Effect : null, t => _ = Pick(s => s.Effect = (LightEffect)t!));
         KitUi.FillChips(SpeedChips, Enum.GetValues<LightSpeed>().Select(x => (x.ToString(), (object?)x)), Cfg.Speed, t => _ = Pick(s => s.Speed = (LightSpeed)t!));
+        KitUi.FillChips(FloorChips, Enum.GetValues<LightFloor>().Select(x => (x == LightFloor.Dark ? "Fully dark" : x.ToString(), (object?)x)), Cfg.Floor, t => _ = Pick(s => s.Floor = (LightFloor)t!));
+        LevelLabel.Text = LightLook.HasFloor(Cfg.Effect) ? "MAX BRIGHTNESS" : "BRIGHTNESS";
+        FloorRow.Visibility = LightLook.HasFloor(Cfg.Effect) ? Visibility.Visible : Visibility.Collapsed;
+        SecondRow.Visibility = Cfg.Effect == LightEffect.Blend ? Visibility.Visible : Visibility.Collapsed;
+        foreach (Border b in SecondSwatches.Children) b.BorderBrush = Cfg.Look.Second == (Rgb)b.Tag ? KitUi.Res("Text") : Brushes.Transparent;
         SpeedRow.Visibility = LightLook.HasSpeed(Cfg.Effect) ? Visibility.Visible : Visibility.Collapsed;
         ColourRow.Visibility = Cfg.Effect == LightEffect.Cycle ? Visibility.Collapsed : Visibility.Visible;
         foreach (Border b in Swatches.Children) b.BorderBrush = Cfg.Chosen && Cfg.Look.Colour == (Rgb)b.Tag ? KitUi.Res("Text") : Brushes.Transparent;
@@ -71,7 +83,7 @@ public partial class LightsPage : UserControl, IModulePage
     void ShowPreview(Rgb colour)
     {
         bool lit = Cfg.Chosen && Cfg.On && !_m.Dark;
-        Preview.Background = !lit ? KitUi.Res("Field") : Cfg.Effect == LightEffect.Cycle ? Pad.Background : Fill(colour);
+        Preview.Background = !lit ? KitUi.Res("Field") : Cfg.Effect == LightEffect.Cycle ? Pad.Background : Cfg.Effect == LightEffect.Blend ? Between(colour, Cfg.Look.Second) : Fill(colour);
         Preview.Opacity = !lit ? 1 : Cfg.Level switch { 1 => 0.45, 2 => 0.7, _ => 1 };
     }
 
@@ -120,7 +132,7 @@ public partial class LightsPage : UserControl, IModulePage
 
     void RefreshScenes()
     {
-        var sig = string.Join("|", Cfg.Scenes.Select(s => $"{s.Name}{s.Colour}{s.Effect}{s.Speed}{s.Level}"));
+        var sig = string.Join("|", Cfg.Scenes.Select(s => $"{s.Name}{s.Colour}{s.Effect}{s.Speed}{s.Floor}{s.Second}{s.Level}"));
         if (sig == _sceneSig && SceneRows.Children.Count > 0) return;
         _sceneSig = sig;
         SceneRows.Children.Clear();
@@ -134,7 +146,7 @@ public partial class LightsPage : UserControl, IModulePage
             buttons.Children.Add(KitUi.Ghost("Remove", (_, _) => { Cfg.Scenes.Remove(scene); Cfg.Save(); Refresh(); }));
             row.Children.Add(buttons);
             var dot = new Border { Width = 18, Height = 18, CornerRadius = new CornerRadius(5), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center,
-                Background = scene.Effect == LightEffect.Cycle ? Pad.Background : Fill(Rgb.TryParse(scene.Colour, out var c) ? c : new(255, 255, 255)) };
+                Background = scene.Effect == LightEffect.Cycle ? Pad.Background : scene.Effect == LightEffect.Blend ? Between(scene.Look.Colour, scene.Look.Second) : Fill(scene.Look.Colour) };
             row.Children.Add(dot);
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             text.Children.Add(new TextBlock { Text = scene.Name, FontWeight = FontWeights.SemiBold });

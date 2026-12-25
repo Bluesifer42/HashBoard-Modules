@@ -44,21 +44,34 @@ static class LightsScreenCheck
             c.Check("lights: keeping a scene needs a name, then keeps the look", page.KeepScene(" ") != null && page.KeepScene("Deep blue") == null && m.Settings.Scenes.Single().Colour == "#0000FF");
 
             var effect = c.Hb(new[] { "lights", "effect", "breathe", "slow" });
-            c.Check("lights: hb lights effect sets the effect and its speed: " + effect.Text, effect.Code == 0 && Shows("Breathing", "#0000FF", 2) && rgb.Speed == 1);
+            c.Check("lights: hb lights effect sets the effect and its speed: " + effect.Text, effect.Code == 0 && rgb is { Effect: "Static", Level: 2 } && m.Settings is { Effect: LightEffect.Breathe, Speed: LightSpeed.Slow });
+            page.Refresh();
+            c.Check("lights: breathe offers a max and a min brightness; the second colour is only for two colours", page.LevelLabel.Text == "MAX BRIGHTNESS" && page.FloorRow.Visibility == Visibility.Visible && page.SecondRow.Visibility == Visibility.Collapsed && page.EffectChips.Children.Count == 8);
+            var floor = c.Hb(new[] { "lights", "floor", "medium" });
+            c.Hb(new[] { "lights", "effect", "breathe", "fast" });
+            rgb.Watch(); c.Pump(Task.Delay(2700));
+            c.Check($"lights: it breathes without going dark ({rgb.Darkest} to {rgb.Lightest}): {floor.Text}", floor.Code == 0 && rgb.Painted > 20 && rgb.Darkest is >= 92 and < 115 && rgb.Lightest > 240);
             var level = c.Hb(new[] { "lights", "level", "3" });
-            c.Check("lights: hb lights level sets the brightness", level.Code == 0 && Shows("Breathing", "#0000FF", 3));
+            c.Check("lights: hb lights level sets the brightness", level.Code == 0 && rgb is { Effect: "Static", Level: 3 });
             var bad = c.Hb(new[] { "lights", "colour", "beige-ish" });
-            c.Check("lights: an unknown colour is refused and lists the names: " + bad.Text, bad.Code != 0 && bad.Text.Contains("warm white") && Shows("Breathing", "#0000FF", 3));
+            c.Check("lights: an unknown colour is refused and lists the names: " + bad.Text, bad.Code != 0 && bad.Text.Contains("warm white") && m.Settings.Colour == "#0000FF");
             page.Refresh(); c.Pump(Task.Delay(200));
             c.Shot("62-lights-on");
+            var second = c.Hb(new[] { "lights", "second", "pink" });
+            page.Refresh(); c.Pump(Task.Delay(200));
+            c.Check("lights: a second colour starts two colours, and the page offers both: " + second.Text, second.Code == 0 && m.Settings is { Effect: LightEffect.Blend, Second: "#FF3282" } && page.SecondRow.IsVisible && page.LevelLabel.Text == "BRIGHTNESS" && page.FloorRow.Visibility == Visibility.Collapsed);
+            c.Shot("62b-lights-two");
+            c.Hb(new[] { "lights", "effect", "breathe", "slow" });
 
             night = true; m.CheckNight(); c.Pump(Task.Delay(400));
             c.Check("lights: night mode makes them dark: " + m.StatusText(), rgb.Level == 0 && m.Dark && m.StatusText().Contains("night mode"));
+            rgb.Watch(); c.Pump(Task.Delay(300));
+            c.Check("lights: and nothing moves in the dark", rgb.Painted == 0);
             var atNight = rgb.Changes;
             var pick = c.Hb(new[] { "lights", "colour", "red" });
             c.Check("lights: a colour picked in night mode waits, and stays dark", pick.Code == 0 && rgb.Level == 0 && rgb.Changes == atNight);
             night = false; m.CheckNight(); c.Pump(Task.Delay(400));
-            c.Check("lights: they come back after, with the colour picked meanwhile", Shows("Breathing", "#FF0000", 3));
+            c.Check("lights: they come back after, with the colour picked meanwhile", rgb is { Effect: "Static", Level: 3 } && m.Settings.Colour == "#FF0000" && rgb.Colour.EndsWith("0000") && rgb.Colour != "#000000");
 
             var scene = c.Hb(new[] { "lights", "scene", "deep blue" });
             c.Check("lights: a scene brings its whole look back", scene.Code == 0 && Shows("Static", "#0000FF", 2));

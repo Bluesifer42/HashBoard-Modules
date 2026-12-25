@@ -34,7 +34,7 @@ public sealed class LightsGuide : SetupGuide
                 : SetupCheck.Ok("OpenRGB is here", $"Version {OpenRgbProgram.Version}, in HashBoard's own folder. It answers on this PC only, looks only for the lights this version knows, and closes with HashBoard."));
             if (_m.Keeper is { } k)
             {
-                list.Add(SetupCheck.Ok($"{k.Device.Name} found", $"One colour for all of it, and {k.Device.Levels} brightness steps. The keyboard's own brightness keys still work; HashBoard doesn't fight them."));
+                list.Add(SetupCheck.Ok($"{k.Device.Name} found", $"One colour for all of it, and {k.Device.Levels} brightness steps. Steady and the colour cycle are the keyboard's own. HashBoard runs the other effects, so they pause while it is closed. The keyboard's own brightness keys still work."));
                 if (k.Problem.Length > 0) list.Add(SetupCheck.Warn("The last change didn't take", k.Problem));
             }
             else list.Add(SetupCheck.Warn("No lights found that this version can control", "It knows the built-in keyboard of ASUS TUF laptops. Plugged-in keyboards, mice, mats and fans aren't in this version."));

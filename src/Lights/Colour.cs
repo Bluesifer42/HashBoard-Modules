@@ -37,6 +37,27 @@ public readonly record struct Rgb(byte R, byte G, byte B)
         return true;
     }
 
+    static byte Part(double x) => (byte)Math.Round(Math.Clamp(x, 0, 255));
+
+    /// <summary>The same colour with this much of its light (0 to 1). A part that is lit stays lit unless it is 0.</summary>
+    public Rgb Times(double amount)
+    {
+        byte To(byte part) => amount <= 0 || part == 0 ? (byte)0 : Math.Max((byte)1, Part(part * amount));
+        return new(To(R), To(G), To(B));
+    }
+
+    /// <summary>On the way from this colour (0) to another (1).</summary>
+    public Rgb Mix(Rgb other, double how) => new(Part(R + (other.R - R) * how), Part(G + (other.G - G) * how), Part(B + (other.B - B) * how));
+
+    /// <summary>Where it is on the wheel (0 to 1), how strong it is (0 = white) and how light (0 = black).</summary>
+    public (double Hue, double Strength, double Light) Hue()
+    {
+        double max = Math.Max(R, Math.Max(G, B)), span = max - Math.Min(R, Math.Min(G, B));
+        if (span == 0) return (0, 0, max / 255);
+        double h = max == R ? (G - B) / span : max == G ? 2 + (B - R) / span : 4 + (R - G) / span;
+        return ((h / 6 + 1) % 1, span / max, max / 255);
+    }
+
     /// <summary>Full-brightness colour from a hue (0 to 1 round the wheel) and how strong it is (0 = white, 1 = pure).</summary>
     public static Rgb FromHue(double hue, double strength)
     {

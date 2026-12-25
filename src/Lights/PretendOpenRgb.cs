@@ -32,6 +32,11 @@ public sealed class PretendOpenRgb : ILightEngine, IDisposable
 
     /// <summary>How many times something was changed, and what the keyboard shows.</summary>
     public int Changes { get; private set; }
+    /// <summary>How many colours came, and the darkest and lightest since the last Watch.</summary>
+    public int Painted { get; private set; }
+    public int Darkest { get; private set; } = 255;
+    public int Lightest { get; private set; }
+    public void Watch() { Painted = Lightest = 0; Darkest = 255; }
     public int Active { get; private set; }
     public string Effect => _modes[Active].Name;
     public int Level => (int)_modes[Active].Brightness;
@@ -65,7 +70,11 @@ public sealed class PretendOpenRgb : ILightEngine, IDisposable
             case OpenRgbClient.Version: Reply(BitConverter.GetBytes(OpenRgbClient.Protocol)); break;
             case OpenRgbClient.Count: Reply(BitConverter.GetBytes(Keyboard ? 1 : 0)); break;
             case OpenRgbClient.Data: Reply(Describe()); break;
-            case OpenRgbClient.UpdateLeds when !Refuse: _colour = BitConverter.ToUInt32(body, 6); break;
+            case OpenRgbClient.UpdateLeds when !Refuse: 
+                _colour = BitConverter.ToUInt32(body, 6);
+                int light = (int)Math.Max(_colour & 0xFF, Math.Max(_colour >> 8 & 0xFF, _colour >> 16 & 0xFF));
+                Painted++; Darkest = Math.Min(Darkest, light); Lightest = Math.Max(Lightest, light);
+                break;
             case OpenRgbClient.UpdateMode when !Refuse:
                 using (var r = new BinaryReader(new MemoryStream(body)))
                 {

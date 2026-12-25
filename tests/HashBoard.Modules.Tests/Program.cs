@@ -273,10 +273,26 @@ using (var rgb = new PretendOpenRgb { Keyboard = false })
     Check("lights: no keyboard, no light; and OpenRGB that isn't here is said", OpenRgbLight.Find(rgb, TimeSpan.Zero) == null && OpenRgbLight.Find(new PretendOpenRgb { Here = false }, TimeSpan.Zero) == null);
     rgb.Keyboard = true;
     var light = OpenRgbLight.Find(rgb, TimeSpan.Zero);
-    Check("lights: the keyboard is found with its four effects, and looking changes nothing", light is { Name: "Laptop keyboard", Effects.Count: 4 } && rgb.Changes == 0);
+    Check("lights: the keyboard is found with its eight effects, and looking changes nothing", light is { Name: "Laptop keyboard", Effects.Count: 8 } && rgb.Changes == 0);
     var keeper = new LightKeeper(light!);
-    await keeper.Ask(new(2, blue with { Effect = LightEffect.Breathe, Speed = LightSpeed.Fast }));
-    Check("lights: OpenRGB is told effect, colour, speed and brightness", keeper.Problem == "" && rgb is { Effect: "Breathing", Colour: "#0000FF", Speed: 3, Level: 2 });
+    await keeper.Ask(new(2, blue with { Effect = LightEffect.Cycle, Speed = LightSpeed.Fast }));
+    Check("lights: OpenRGB is told effect, colour, speed and brightness", keeper.Problem == "" && rgb is { Effect: "Color Cycle", Colour: "#0000FF", Speed: 3, Level: 2 });
+    var breathe = blue with { Effect = LightEffect.Breathe, Speed = LightSpeed.Fast };
+    await keeper.Ask(new(3, breathe));
+    rgb.Watch(); int told = rgb.Changes;
+    await Task.Delay(2700);
+    Check($"lights: breathing moves by itself, down to its lowest and no lower, and only sends colours ({rgb.Painted} sent, {rgb.Darkest} to {rgb.Lightest})",
+        rgb.Painted is > 25 and < 60 && rgb.Darkest is >= 41 and < 60 && rgb.Lightest > 240 && rgb.Changes == told && rgb is { Effect: "Static", Level: 3 });
+    await keeper.Ask(new(0, breathe));
+    rgb.Watch(); await Task.Delay(300);
+    Check("lights: in the dark nothing moves", rgb is { Painted: 0, Level: 0 });
+    await keeper.Ask(new(3, breathe));
+    rgb.Drop(); await Task.Delay(500); rgb.Watch(); await Task.Delay(300);
+    Check("lights: when OpenRGB is closed while a look is moving, it is found again and carries on", keeper.Problem == "" && rgb.Painted > 2 && rgb.Level == 3);
+    bool stopped = false; keeper.Stopped += () => stopped = true;
+    rgb.Drop(); rgb.Here = false; await Task.Delay(500);
+    Check("lights: if it can't be, the movement stops and says why: " + keeper.Problem, stopped && keeper.Problem.Length > 0);
+    rgb.Here = true;
     await keeper.Ask(new(9, blue));
     Check("lights: a brightness is held to what the keyboard has", rgb is { Effect: "Static", Level: 3 });
     int sent = rgb.Changes;
@@ -310,7 +326,26 @@ File.Delete(download);
 var ls = new LightsSettings { Colour = "#FF0000", Effect = LightEffect.Breathe, Level = 3 };
 Check("lights: a scene keeps the whole look; the same name replaces it; a blank name is refused",
     ls.Keep("Film") == null && (ls.Colour = "#00FF00") != null && ls.Keep("film") == null && ls.Scenes is [{ Colour: "#00FF00", Level: 3, Effect: LightEffect.Breathe }] && ls.Keep("  ") != null);
-Check("lights: what it shows is said plainly", LightsModule.LookWords(blue, 2) == "blue, medium brightness" && LightsModule.LookWords(blue with { Effect = LightEffect.Breathe }, 1) == "blue, breathe (normal), low brightness"
+// Every effect at every speed and lowest point, twenty times a second for a minute.
+IEnumerable<Rgb> Minute(LightLook look) => Enumerable.Range(0, 1200).Select(i => look.At(i / 20.0));
+int Light(Rgb c) => Math.Max(c.R, Math.Max(c.G, c.B));
+var dimming = Enum.GetValues<LightEffect>().Where(LightLook.HasFloor).SelectMany(e => Enum.GetValues<LightSpeed>().SelectMany(s => Enum.GetValues<LightFloor>().Select(f => blue with { Effect = e, Speed = s, Floor = f }))).ToList();
+int Lowest(LightFloor f) => f switch { LightFloor.Dark => 0, LightFloor.Low => 41, LightFloor.Medium => 92, _ => 163 };
+var under = dimming.Where(l => Minute(l).Min(Light) < Lowest(l.Floor)).ToList();
+Check($"lights: no effect ever goes below its lowest point ({dimming.Count} looks){string.Concat(under.Select(l => "; " + l))}", dimming.Count == 48 && under.Count == 0);
+Check("lights: every one of them moves, and reaches near full", dimming.All(l => Minute(l).Max(Light) > 215 && Minute(l).Distinct().Count() > 1));
+Check("lights: nothing flashes more than two and a half times a second", dimming.Where(l => l.Effect is LightEffect.Strobe or LightEffect.Heartbeat).All(l =>
+{
+    var m = Minute(l).Select(Light).ToList();
+    double half = (m.Max() + m.Min()) / 2.0;
+    return m.Zip(m.Skip(1)).Count(p => p.First < half && p.Second >= half) <= 150;
+}));
+var two = blue with { Effect = LightEffect.Blend, Second = new Rgb(255, 0, 0) };
+Check("lights: two colours goes from one to the other and back", Minute(two).First() == two.Colour && Minute(two).Any(c => c.R > 250 && c.B < 5) && Minute(two).All(c => c.G == 0));
+Check("lights: drift stays near its colour, keeps its light, and white goes between warm and cool",
+    Minute(blue with { Effect = LightEffect.Drift }).All(c => c.B == 255 && Math.Max(c.R, c.G) < 170) && Minute(new LightLook(new(255, 255, 255), LightEffect.Drift, LightSpeed.Fast)).All(c => Light(c) > 250));
+Check("lights: a colour's place on the wheel reads back as the same colour", Rgb.Named.All(n => n.Colour.Hue() is var h && Rgb.FromHue(h.Hue, h.Strength).Times(h.Light) == n.Colour));
+Check("lights: what it shows is said plainly", LightsModule.LookWords(blue, 2) == "blue, medium brightness" && LightsModule.LookWords(blue with { Effect = LightEffect.Breathe }, 1) == "blue, breathe (normal, dims to low), low brightness"
     && LightsModule.LookWords(blue with { Effect = LightEffect.Cycle }, 3) == "every colour in turn (normal), high brightness");
 
 Console.WriteLine($"\n{passed} passed, {failed} failed");
